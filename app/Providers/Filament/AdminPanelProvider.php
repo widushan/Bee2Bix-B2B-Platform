@@ -14,6 +14,7 @@ use Filament\Pages\Dashboard;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
+use Filament\Support\Enums\Width;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
@@ -37,6 +38,8 @@ class AdminPanelProvider extends PanelProvider
             ->font('Lexend')
             ->defaultThemeMode(ThemeMode::Light)
             ->sidebarCollapsibleOnDesktop()
+            ->sidebarWidth('15.5rem')
+            ->maxContentWidth(Width::Full)
             ->colors([
                 'primary' => Color::hex('#142B3B'),
                 'warning' => Color::hex('#F5B942'),

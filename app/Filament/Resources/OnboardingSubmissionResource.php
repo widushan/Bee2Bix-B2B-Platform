@@ -28,7 +28,6 @@ use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
-use Illuminate\Support\Str;
 use UnitEnum;
 
 class OnboardingSubmissionResource extends Resource
@@ -194,13 +193,6 @@ class OnboardingSubmissionResource extends Resource
                     ->searchable(['business_email', 'business_contact'])
                     ->copyable(),
 
-                Tables\Columns\TextColumn::make('location_address')
-                    ->label('Location')
-                    ->limit(32)
-                    ->tooltip(fn (OnboardingSubmission $record): string => $record->location_address)
-                    ->searchable()
-                    ->toggleable(),
-
                 Tables\Columns\TextColumn::make('selected_plan')
                     ->label('Plan')
                     ->badge()
@@ -208,19 +200,10 @@ class OnboardingSubmissionResource extends Resource
                     ->placeholder('Standard')
                     ->sortable(),
 
-                Tables\Columns\TextColumn::make('status')
-                    ->badge()
-                    ->formatStateUsing(fn (string $state): string => ucfirst($state))
-                    ->color(fn (string $state): string => match ($state) {
-                        OnboardingSubmission::STATUS_APPROVED => 'success',
-                        OnboardingSubmission::STATUS_REJECTED => 'danger',
-                        default => 'warning',
-                    })
-                    ->sortable(),
-
                 Tables\Columns\TextColumn::make('created_at')
                     ->label('Submitted')
-                    ->dateTime('M d, Y H:i')
+                    ->date('M d, Y')
+                    ->description(fn (OnboardingSubmission $record): string => $record->created_at?->format('h:i A') ?? '')
                     ->sortable(),
             ])
             ->filters([
@@ -285,8 +268,9 @@ class OnboardingSubmissionResource extends Resource
                         ->revealable()
                         ->required()
                         ->minLength(8)
-                        ->default(fn (): string => 'Bee2Bix@' . Str::upper(Str::random(4)) . rand(10, 99))
-                        ->helperText('Share these credentials with the distributor owner.'),
+                        ->autocomplete('new-password')
+                        ->placeholder('Enter password (min. 8 characters)')
+                        ->helperText('Create a password for the distributor to sign in at the portal.'),
 
                     Select::make('subscription_plan')
                         ->label('Subscription Plan')

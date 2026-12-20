@@ -142,6 +142,10 @@
         color: #ffffff;
     }
 
+    html:not(.dark) .fi-btn.fi-color-primary svg {
+        color: var(--bee-honey) !important;
+    }
+
     html:not(.dark) .fi-btn.fi-color-primary:hover {
         background-color: var(--bee-navy-light);
     }

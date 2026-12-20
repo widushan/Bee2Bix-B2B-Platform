@@ -322,28 +322,11 @@ class DistributorResource extends Resource
         return $table
             ->defaultSort('created_at', 'desc')
             ->columns([
-                Tables\Columns\TextColumn::make('distributor_code')
-                    ->label('Code')
-                    ->badge()
-                    ->color('primary')
-                    ->searchable()
-                    ->sortable()
-                    ->copyable(),
-
-                Tables\Columns\ImageColumn::make('business_logo')
-                    ->label('Logo')
-                    ->disk('public')
-                    ->circular()
-                    ->size(40)
-                    ->defaultImageUrl(asset('images/bee2bix-logo.png')),
-
-                Tables\Columns\TextColumn::make('business_name')
-                    ->label('Distributor / Business')
-                    ->description(fn (Distributor $record): string => $record->resolved_industry)
-                    ->searchable(['business_name', 'industry_type', 'custom_industry'])
-                    ->sortable()
-                    ->weight('bold')
-                    ->wrap(),
+                Tables\Columns\ViewColumn::make('business_name')
+                    ->label('Distributor')
+                    ->view('filament.tables.columns.distributor-identity')
+                    ->searchable(['business_name', 'industry_type', 'custom_industry', 'distributor_code'])
+                    ->sortable(),
 
                 Tables\Columns\TextColumn::make('owner_name')
                     ->label('Owner')
@@ -357,31 +340,9 @@ class DistributorResource extends Resource
                     ->searchable(['business_email', 'business_contact'])
                     ->copyable(),
 
-                Tables\Columns\TextColumn::make('location_address')
-                    ->label('Location')
-                    ->limit(28)
-                    ->tooltip(fn (Distributor $record): string => $record->location_address)
-                    ->searchable()
-                    ->toggleable(),
-
-                Tables\Columns\TextColumn::make('subscription_plan')
+                Tables\Columns\ViewColumn::make('subscription_plan')
                     ->label('Plan')
-                    ->badge()
-                    ->color('info')
-                    ->description(fn (Distributor $record): string => $record->subscription_expires_at
-                        ? 'Until ' . $record->subscription_expires_at->format('M d, Y')
-                        : 'No expiry set')
-                    ->sortable(),
-
-                Tables\Columns\TextColumn::make('subscription_status')
-                    ->label('Subscription')
-                    ->badge()
-                    ->formatStateUsing(fn (string $state): string => ucfirst($state))
-                    ->color(fn (string $state): string => match ($state) {
-                        Distributor::SUBSCRIPTION_ACTIVE => 'success',
-                        Distributor::SUBSCRIPTION_TRIAL => 'warning',
-                        default => 'danger',
-                    })
+                    ->view('filament.tables.columns.distributor-plan')
                     ->sortable(),
 
                 Tables\Columns\TextColumn::make('status')
@@ -394,12 +355,6 @@ class DistributorResource extends Resource
                         default => 'danger',
                     })
                     ->sortable(),
-
-                Tables\Columns\TextColumn::make('approved_at')
-                    ->label('Approved On')
-                    ->date('M d, Y')
-                    ->sortable()
-                    ->toggleable(),
             ])
             ->filters([
                 SelectFilter::make('status')

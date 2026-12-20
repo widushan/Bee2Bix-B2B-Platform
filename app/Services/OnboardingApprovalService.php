@@ -41,6 +41,13 @@ class OnboardingApprovalService
                     'is_active' => true,
                     'email_verified_at' => now(),
                 ]);
+            } else {
+                $user->update([
+                    'name' => $submission->owner_name,
+                    'password' => Hash::make($data['password']),
+                    'phone' => $submission->personal_contact,
+                    'is_active' => true,
+                ]);
             }
 
             $distributorLogo = $submission->business_logo;
