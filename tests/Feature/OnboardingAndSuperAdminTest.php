@@ -103,7 +103,9 @@ class OnboardingAndSuperAdminTest extends TestCase
         $this->actingAs($admin)
             ->get('/admin/distributors')
             ->assertOk()
-            ->assertSee('Add Distributor');
+            ->assertSee('Add Distributor')
+            ->assertSee('All Plans')
+            ->assertSee('All Statuses');
 
         $this->actingAs($admin)
             ->get('/admin/distributors/create')

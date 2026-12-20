@@ -25,8 +25,8 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables;
-use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use UnitEnum;
 
 class DistributorResource extends Resource
@@ -321,23 +321,50 @@ class DistributorResource extends Resource
     {
         return $table
             ->defaultSort('created_at', 'desc')
+            ->searchable(false)
+            ->modifyQueryUsing(function (Builder $query, $livewire): void {
+                $search = trim((string) ($livewire->searchQuery ?? ''));
+                $plan = trim((string) ($livewire->planFilter ?? ''));
+                $status = trim((string) ($livewire->statusFilter ?? ''));
+
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $query->where(function (Builder $subQuery) use ($like): void {
+                        $subQuery
+                            ->where('business_name', 'like', $like)
+                            ->orWhere('owner_name', 'like', $like)
+                            ->orWhere('industry_type', 'like', $like)
+                            ->orWhere('custom_industry', 'like', $like)
+                            ->orWhere('business_email', 'like', $like)
+                            ->orWhere('business_contact', 'like', $like)
+                            ->orWhere('personal_email', 'like', $like)
+                            ->orWhere('personal_contact', 'like', $like)
+                            ->orWhere('distributor_code', 'like', $like);
+                    });
+                }
+
+                if ($plan !== '') {
+                    $query->where('subscription_plan', $plan);
+                }
+
+                if ($status !== '') {
+                    $query->where('status', $status);
+                }
+            })
             ->columns([
                 Tables\Columns\ViewColumn::make('business_name')
                     ->label('Distributor')
                     ->view('filament.tables.columns.distributor-identity')
-                    ->searchable(['business_name', 'industry_type', 'custom_industry', 'distributor_code'])
                     ->sortable(),
 
                 Tables\Columns\TextColumn::make('owner_name')
                     ->label('Owner')
                     ->description(fn (Distributor $record): string => $record->personal_contact)
-                    ->searchable(['owner_name', 'personal_contact', 'personal_email'])
                     ->sortable(),
 
                 Tables\Columns\TextColumn::make('business_email')
                     ->label('Business Contact')
                     ->description(fn (Distributor $record): string => $record->business_contact)
-                    ->searchable(['business_email', 'business_contact'])
                     ->copyable(),
 
                 Tables\Columns\ViewColumn::make('subscription_plan')
@@ -356,33 +383,7 @@ class DistributorResource extends Resource
                     })
                     ->sortable(),
             ])
-            ->filters([
-                SelectFilter::make('status')
-                    ->label('Account Status')
-                    ->options([
-                        Distributor::STATUS_ACTIVE => 'Active',
-                        Distributor::STATUS_INACTIVE => 'Inactive',
-                        Distributor::STATUS_SUSPENDED => 'Suspended',
-                    ]),
-                SelectFilter::make('subscription_plan')
-                    ->label('Subscription Plan')
-                    ->options([
-                        'Starter' => 'Starter',
-                        'Growth' => 'Growth',
-                        'Enterprise' => 'Enterprise',
-                    ]),
-                SelectFilter::make('subscription_status')
-                    ->label('Subscription Status')
-                    ->options([
-                        Distributor::SUBSCRIPTION_ACTIVE => 'Active',
-                        Distributor::SUBSCRIPTION_TRIAL => 'Trial',
-                        Distributor::SUBSCRIPTION_SUSPENDED => 'Suspended',
-                        Distributor::SUBSCRIPTION_EXPIRED => 'Expired',
-                    ]),
-                SelectFilter::make('industry_type')
-                    ->label('Industry')
-                    ->options(Bee2BixConstants::industryOptions()),
-            ])
+            ->filters([])
             ->recordActions([
                 ViewAction::make()
                     ->color('gray'),
