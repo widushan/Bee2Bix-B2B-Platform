@@ -3,6 +3,7 @@
 namespace App\Filament\Distributor\Resources;
 
 use App\Filament\Distributor\Resources\ProductResource\Pages;
+use App\Models\Brand;
 use App\Models\Measurement;
 use App\Models\Product;
 use App\Models\ProductCategory;
@@ -38,7 +39,7 @@ class ProductResource extends DistributorResourceBase
 
     protected static ?string $navigationLabel = 'Products';
 
-    protected static ?int $navigationSort = 4;
+    protected static ?int $navigationSort = 5;
 
     public static function form(Schema $schema): Schema
     {
@@ -114,8 +115,42 @@ class ProductResource extends DistributorResourceBase
                                 ])->id;
                             }),
 
-                        Grid::make(2)->schema([
-                            TextInput::make('product_size')
+                        Select::make('brand_id')
+                            ->label('Brand')
+                            ->relationship(
+                                name: 'brand',
+                                titleAttribute: 'name',
+                                modifyQueryUsing: fn (Builder $query) => $query->forCurrentDistributor()->where('is_active', true)->orderBy('name'),
+                            )
+                            ->searchable()
+                            ->preload()
+                            ->placeholder('Select brand')
+                            ->createOptionForm([
+                                TextInput::make('name')
+                                    ->label('Brand Name')
+                                    ->required()
+                                    ->maxLength(120),
+                                FileUpload::make('logo')
+                                    ->label('Brand Logo')
+                                    ->disk('public')
+                                    ->directory('brand-logos')
+                                    ->image()
+                                    ->maxSize(1023)
+                                    ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']),
+                            ])
+                            ->createOptionUsing(function (array $data): int {
+                                return Brand::create([
+                                    'distributor_id' => DistributorContext::id(),
+                                    'name' => $data['name'],
+                                    'logo' => $data['logo'] ?? null,
+                                    'is_active' => true,
+                                ])->id;
+                            }),
+
+                        Grid::make(2)
+                            ->columnSpanFull()
+                            ->schema([
+                                TextInput::make('product_size')
                                 ->label('Product Size (Value)')
                                 ->maxLength(50)
                                 ->placeholder('e.g., 400, 1.5'),
@@ -239,6 +274,13 @@ class ProductResource extends DistributorResourceBase
                     ->color('gray')
                     ->sortable(),
 
+                Tables\Columns\TextColumn::make('brand.name')
+                    ->label('Brand')
+                    ->badge()
+                    ->color('info')
+                    ->placeholder('—')
+                    ->sortable(),
+
                 Tables\Columns\TextColumn::make('size_with_dimension')
                     ->label('Size / Dim.')
                     ->placeholder('—'),
@@ -272,6 +314,13 @@ class ProductResource extends DistributorResourceBase
                     ->label('Category')
                     ->relationship(
                         name: 'category',
+                        titleAttribute: 'name',
+                        modifyQueryUsing: fn (Builder $query) => $query->forCurrentDistributor(),
+                    ),
+                SelectFilter::make('brand_id')
+                    ->label('Brand')
+                    ->relationship(
+                        name: 'brand',
                         titleAttribute: 'name',
                         modifyQueryUsing: fn (Builder $query) => $query->forCurrentDistributor(),
                     ),

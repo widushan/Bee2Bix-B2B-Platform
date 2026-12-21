@@ -137,6 +137,11 @@ class Distributor extends Model
         return $this->hasMany(ProductCategory::class);
     }
 
+    public function brands(): HasMany
+    {
+        return $this->hasMany(Brand::class);
+    }
+
     public function products(): HasMany
     {
         return $this->hasMany(Product::class);

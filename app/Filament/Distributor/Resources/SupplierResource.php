@@ -9,6 +9,7 @@ use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -59,6 +60,16 @@ class SupplierResource extends DistributorResourceBase
                         ->maxLength(120)
                         ->placeholder('supply@vendor.lk'),
 
+                    FileUpload::make('logo')
+                        ->label('Supplier Logo')
+                        ->disk('public')
+                        ->directory('supplier-logos')
+                        ->image()
+                        ->maxSize(1023)
+                        ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])
+                        ->helperText('Optional. PNG, JPG, WEBP, or SVG under 1 MB.')
+                        ->columnSpanFull(),
+
                     Textarea::make('address')
                         ->label('Address')
                         ->rows(2)
@@ -82,12 +93,11 @@ class SupplierResource extends DistributorResourceBase
         return $table
             ->defaultSort('name')
             ->columns([
-                Tables\Columns\TextColumn::make('name')
+                Tables\Columns\ViewColumn::make('name')
                     ->label('Supplier Name')
-                    ->description(fn (Supplier $record): ?string => $record->contact_person)
+                    ->view('filament.distributor.tables.columns.supplier-identity')
                     ->searchable(['name', 'contact_person'])
-                    ->sortable()
-                    ->weight('bold'),
+                    ->sortable(),
 
                 Tables\Columns\TextColumn::make('phone')
                     ->label('Contact')

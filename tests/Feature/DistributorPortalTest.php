@@ -69,6 +69,7 @@ class DistributorPortalTest extends TestCase
             '/distributor/suppliers',
             '/distributor/measurements',
             '/distributor/product-categories',
+            '/distributor/brands',
             '/distributor/products',
             '/distributor/products/create',
             '/distributor/purchase-orders',

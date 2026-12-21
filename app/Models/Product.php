@@ -14,6 +14,7 @@ class Product extends Model
     protected $fillable = [
         'distributor_id',
         'product_category_id',
+        'brand_id',
         'measurement_id',
         'barcode',
         'product_code',
@@ -43,6 +44,11 @@ class Product extends Model
     public function category(): BelongsTo
     {
         return $this->belongsTo(ProductCategory::class, 'product_category_id');
+    }
+
+    public function brand(): BelongsTo
+    {
+        return $this->belongsTo(Brand::class);
     }
 
     public function measurement(): BelongsTo

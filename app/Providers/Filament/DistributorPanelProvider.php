@@ -33,15 +33,7 @@ class DistributorPanelProvider extends PanelProvider
             ->id('distributor')
             ->path('distributor')
             ->brandName(fn (): string => DistributorContext::current()?->business_name ?? 'Bee2Bix Distributor')
-            ->brandLogo(function (): string {
-                $logo = DistributorContext::current()?->business_logo;
-
-                if (filled($logo) && Storage::disk('public')->exists($logo)) {
-                    return Storage::disk('public')->url($logo);
-                }
-
-                return asset('images/bee2bix-logo.png');
-            })
+            ->brandLogo(fn () => view('filament.distributor.brand'))
             ->brandLogoHeight('2.4rem')
             ->favicon(asset('favicon.ico'))
             ->font('Lexend')

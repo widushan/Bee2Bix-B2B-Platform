@@ -13,6 +13,7 @@ class Supplier extends Model
     protected $fillable = [
         'distributor_id',
         'name',
+        'logo',
         'contact_person',
         'phone',
         'email',
