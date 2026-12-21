@@ -29,11 +29,41 @@ class InventoryService
             $grandTotal = 0.0;
 
             foreach ($grn->items as $item) {
-                $lineTotal = round((float) $item->unit_price * (float) $item->quantity, 2);
+                $packagingType = $item->packaging_type ?: 'unit';
+                $itemsPerPack = max(1.0, (float) ($item->items_per_pack ?: 1));
+                $rawPackQty = (float) ($item->pack_quantity ?: 0);
+                $rawTotalQty = (float) ($item->quantity ?: 0);
 
-                if ((float) $item->total_price !== $lineTotal) {
-                    $item->update(['total_price' => $lineTotal]);
+                if ($packagingType === 'unit' && $itemsPerPack <= 1.0 && $rawPackQty <= 1.0 && $rawTotalQty > 1.0) {
+                    $packQty = $rawTotalQty;
+                } else {
+                    $packQty = $rawPackQty > 0 ? $rawPackQty : max(1.0, $rawTotalQty);
                 }
+
+                $totalItems = round($packQty * $itemsPerPack, 2);
+
+                $unitPrice = (float) $item->unit_price;
+                $packPrice = (float) $item->pack_price;
+
+                if ($packPrice > 0 && $unitPrice <= 0) {
+                    $unitPrice = round($packPrice / $itemsPerPack, 2);
+                } elseif ($unitPrice > 0 && $packPrice <= 0) {
+                    $packPrice = round($unitPrice * $itemsPerPack, 2);
+                }
+
+                $lineTotal = $packPrice > 0
+                    ? round($packPrice * $packQty, 2)
+                    : round($unitPrice * $totalItems, 2);
+
+                $item->update([
+                    'packaging_type' => $packagingType,
+                    'pack_quantity' => $packQty,
+                    'items_per_pack' => $itemsPerPack,
+                    'pack_price' => $packPrice,
+                    'unit_price' => $unitPrice,
+                    'quantity' => $totalItems,
+                    'total_price' => $lineTotal,
+                ]);
 
                 $grandTotal += $lineTotal;
 
@@ -50,9 +80,13 @@ class InventoryService
                     'grn_invoice_no' => $grn->grn_invoice_no,
                     'received_date' => $grn->received_date ?? now()->toDateString(),
                     'expiry_date' => $item->expiry_date,
-                    'unit_cost' => $item->unit_price,
-                    'received_quantity' => $item->quantity,
-                    'remaining_quantity' => $item->quantity,
+                    'packaging_type' => $item->packaging_type ?: 'unit',
+                    'pack_quantity' => $packQty,
+                    'items_per_pack' => $itemsPerPack,
+                    'pack_cost' => $packPrice,
+                    'unit_cost' => $unitPrice,
+                    'received_quantity' => $totalItems,
+                    'remaining_quantity' => $totalItems,
                 ]);
 
                 $item->product?->syncStockFromBatches();

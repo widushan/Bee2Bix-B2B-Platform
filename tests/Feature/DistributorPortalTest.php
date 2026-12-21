@@ -74,6 +74,7 @@ class DistributorPortalTest extends TestCase
             '/distributor/products/create',
             '/distributor/purchase-orders',
             '/distributor/purchase-orders/create',
+            '/distributor/direct-grn',
             '/distributor/grns',
             '/distributor/grns/create',
             '/distributor/stock',
@@ -139,8 +140,20 @@ class DistributorPortalTest extends TestCase
             'product_name' => $product->name,
             'product_size' => $product->product_size,
             'measurement_label' => 'g',
+            'packaging_type' => 'case',
+            'pack_quantity' => 5,
+            'items_per_pack' => 10,
             'ordered_quantity' => 50,
         ]);
+
+        // Verify clicking "Create GRN" from Purchase Order pre-loads product line items into the GRN form
+        $this->actingAs($user)
+            ->get("/distributor/grns/create?purchase_order_id={$po->id}")
+            ->assertOk()
+            ->assertSee('PO-TEST-001')
+            ->assertSee('Highland Milk Powder')
+            ->assertSee('4791000011111')
+            ->assertSee('MLK-400');
 
         // 2. PO-based GRN -> Creates Batch 1 (50 units @ 900)
         $grn1 = Grn::create([
@@ -317,5 +330,84 @@ class DistributorPortalTest extends TestCase
         $this->actingAs($user)
             ->get(route('distributor.reports.export', ['type' => 'outstanding-credit']))
             ->assertOk();
+
+        // 9. Direct GRN page stays on /distributor/direct-grn without PO fields
+        $this->actingAs($user)
+            ->get('/distributor/direct-grn')
+            ->assertOk()
+            ->assertSee('Direct GRN Details')
+            ->assertDontSee('Load from Purchase Order');
+
+        // 10. GRN PDF Download & Print endpoints return valid PDF binaries
+        $downloadPdf = $this->actingAs($user)
+            ->get(route('distributor.grns.pdf', ['grn' => $grn1->id, 'mode' => 'download']));
+        $downloadPdf->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $downloadPdf->getContent());
+
+        $printPdf = $this->actingAs($user)
+            ->get(route('distributor.grns.pdf', ['grn' => $grn1->id, 'mode' => 'print']));
+        $printPdf->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $printPdf->getContent());
+    }
+
+    public function test_pack_and_case_based_grn_calculates_single_item_cost_and_total_stock_correctly(): void
+    {
+        [$user, $distributor] = $this->createDistributorAccount('pack@test.lk', 'Pack Wholesale');
+
+        $supplier = Supplier::create([
+            'distributor_id' => $distributor->id,
+            'name' => 'Bulk Supplier',
+            'phone' => '+94 11 222 3333',
+        ]);
+
+        $product = Product::create([
+            'distributor_id' => $distributor->id,
+            'product_code' => 'BIS-01',
+            'name' => 'Cream Cracker Pack',
+            'wholesale_price' => 240,
+        ]);
+
+        // Receive 10 Cases, 24 items per Case, LKR 4,800 per Case -> 240 items @ LKR 200 each = LKR 48,000
+        $grn = Grn::create([
+            'distributor_id' => $distributor->id,
+            'supplier_id' => $supplier->id,
+            'grn_invoice_no' => 'GRN-CASE-01',
+            'type' => Grn::TYPE_DIRECT,
+            'received_date' => now()->toDateString(),
+        ]);
+
+        $grnItem = GrnItem::create([
+            'grn_id' => $grn->id,
+            'product_id' => $product->id,
+            'product_code' => 'BIS-01',
+            'product_name' => 'Cream Cracker Pack',
+            'packaging_type' => 'case',
+            'pack_quantity' => 10,
+            'items_per_pack' => 24,
+            'pack_price' => 4800,
+            'unit_price' => 0,
+            'quantity' => 240,
+            'total_price' => 0,
+        ]);
+
+        app(InventoryService::class)->finalizeGrn($grn);
+
+        $grn->refresh();
+        $grnItem->refresh();
+        $product->refresh();
+        $batch = StockBatch::where('grn_item_id', $grnItem->id)->firstOrFail();
+
+        $this->assertEquals(240.0, (float) $grnItem->quantity);
+        $this->assertEquals(200.0, (float) $grnItem->unit_price);
+        $this->assertEquals(48000.0, (float) $grnItem->total_price);
+        $this->assertEquals(48000.0, (float) $grn->total_amount);
+        $this->assertEquals(240.0, (float) $product->stock_quantity);
+        $this->assertSame('case', $batch->packaging_type);
+        $this->assertEquals(10.0, (float) $batch->pack_quantity);
+        $this->assertEquals(24.0, (float) $batch->items_per_pack);
+        $this->assertEquals(4800.0, (float) $batch->pack_cost);
+        $this->assertEquals(200.0, (float) $batch->unit_cost);
     }
 }

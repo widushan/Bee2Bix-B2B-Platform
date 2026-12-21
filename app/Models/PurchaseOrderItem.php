@@ -15,12 +15,17 @@ class PurchaseOrderItem extends Model
         'product_name',
         'product_size',
         'measurement_label',
+        'packaging_type',
+        'pack_quantity',
+        'items_per_pack',
         'ordered_quantity',
     ];
 
     protected function casts(): array
     {
         return [
+            'pack_quantity' => 'decimal:2',
+            'items_per_pack' => 'decimal:2',
             'ordered_quantity' => 'decimal:2',
         ];
     }

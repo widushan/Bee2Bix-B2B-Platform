@@ -15,6 +15,10 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/distributor/orders/{order}/invoice', [DistributorExportController::class, 'invoice'])
         ->name('distributor.orders.invoice');
 
+    Route::get('/distributor/grns/{grn}/pdf/{mode?}', [DistributorExportController::class, 'grnPdf'])
+        ->whereIn('mode', ['download', 'print', 'stream'])
+        ->name('distributor.grns.pdf');
+
     Route::get('/distributor/reports/export/{type}', [DistributorExportController::class, 'exportReport'])
         ->name('distributor.reports.export');
 });

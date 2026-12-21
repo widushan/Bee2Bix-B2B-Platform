@@ -2,8 +2,9 @@
 
 namespace App\Filament\Distributor\Resources\GrnResource\Pages;
 
+use App\Filament\Distributor\Pages\DirectGrn;
 use App\Filament\Distributor\Resources\GrnResource;
-use Filament\Actions\CreateAction;
+use Filament\Actions\Action;
 use Filament\Resources\Pages\ListRecords;
 
 class ListGrns extends ListRecords
@@ -13,9 +14,10 @@ class ListGrns extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
-            CreateAction::make()
+            Action::make('newDirectGrn')
                 ->label('New Direct GRN')
-                ->icon('heroicon-o-plus'),
+                ->icon('heroicon-o-plus')
+                ->url(fn (): string => DirectGrn::getUrl()),
         ];
     }
 }

@@ -40,8 +40,10 @@ class StockResource extends DistributorResourceBase
     public static function infolist(Schema $schema): Schema
     {
         return $schema
+            ->columns(1)
             ->components([
                 Section::make('Product Stock Summary')
+                    ->columnSpanFull()
                     ->columns(4)
                     ->schema([
                         TextEntry::make('name')->label('Product Name')->weight('bold')->columnSpan(2),
@@ -53,6 +55,7 @@ class StockResource extends DistributorResourceBase
                         TextEntry::make('stock_quantity')
                             ->label('Total Available Stock')
                             ->badge()
+                            ->formatStateUsing(fn ($state): string => rtrim(rtrim(number_format((float) $state, 2, '.', ''), '0'), '.'))
                             ->color(fn (Product $record): string => match (true) {
                                 (float) $record->stock_quantity <= 0 => 'danger',
                                 (float) $record->stock_quantity <= (float) $record->reorder_level => 'warning',

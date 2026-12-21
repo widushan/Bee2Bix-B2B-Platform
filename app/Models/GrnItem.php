@@ -16,6 +16,10 @@ class GrnItem extends Model
         'product_name',
         'product_size',
         'measurement_label',
+        'packaging_type',
+        'pack_quantity',
+        'items_per_pack',
+        'pack_price',
         'unit_price',
         'quantity',
         'total_price',
@@ -25,6 +29,9 @@ class GrnItem extends Model
     protected function casts(): array
     {
         return [
+            'pack_quantity' => 'decimal:2',
+            'items_per_pack' => 'decimal:2',
+            'pack_price' => 'decimal:2',
             'unit_price' => 'decimal:2',
             'quantity' => 'decimal:2',
             'total_price' => 'decimal:2',

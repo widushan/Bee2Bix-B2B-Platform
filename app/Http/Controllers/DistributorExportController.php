@@ -2,11 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Grn;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\Shop;
 use App\Support\DistributorContext;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -24,6 +28,88 @@ class DistributorExportController extends Controller
             'order' => $order,
             'distributor' => $distributor,
         ]);
+    }
+
+    public function grnPdf(Request $request, Grn $grn, string $mode = 'stream'): Response
+    {
+        $distributor = DistributorContext::current();
+
+        abort_unless($distributor && $grn->distributor_id === $distributor->id, 403);
+
+        $grn->load(['supplier', 'items', 'creator']);
+
+        $distributorLogoDataUri = null;
+        if (filled($distributor->business_logo) && Storage::disk('public')->exists($distributor->business_logo)) {
+            $distributorLogoDataUri = $this->fileToPdfSafeDataUri(Storage::disk('public')->path($distributor->business_logo));
+        }
+
+        $bee2bixLogoPdfPath = public_path('images/bee2bix-logo-pdf.jpg');
+        $bee2bixLogoPngPath = public_path('images/bee2bix-logo.png');
+        $bee2bixLogoDataUri = is_file($bee2bixLogoPdfPath)
+            ? $this->fileToPdfSafeDataUri($bee2bixLogoPdfPath)
+            : (is_file($bee2bixLogoPngPath) ? $this->fileToPdfSafeDataUri($bee2bixLogoPngPath) : null);
+
+        $pdf = Pdf::loadView('distributor.grn-pdf', [
+            'grn' => $grn,
+            'distributor' => $distributor,
+            'distributorLogoDataUri' => $distributorLogoDataUri,
+            'bee2bixLogoDataUri' => $bee2bixLogoDataUri,
+        ])->setPaper('a4', 'portrait');
+
+        $filename = preg_replace('/[^A-Za-z0-9_-]+/', '-', (string) $grn->grn_invoice_no) . '.pdf';
+
+        if ($mode === 'download') {
+            return $pdf->download($filename);
+        }
+
+        return $pdf->stream($filename);
+    }
+
+    private function fileToPdfSafeDataUri(string $absolutePath): ?string
+    {
+        if (! is_file($absolutePath) || ! is_readable($absolutePath)) {
+            return null;
+        }
+
+        $mime = mime_content_type($absolutePath) ?: 'image/png';
+
+        // DomPDF embeds JPEG and SVG without GD; PNG/WEBP require GD unless converted to JPEG first.
+        if (in_array($mime, ['image/jpeg', 'image/jpg', 'image/svg+xml'], true) || extension_loaded('gd')) {
+            $contents = file_get_contents($absolutePath);
+
+            return $contents !== false ? 'data:' . $mime . ';base64,' . base64_encode($contents) : null;
+        }
+
+        if (PHP_OS_FAMILY === 'Windows') {
+            $cacheDir = storage_path('app/pdf-logo-cache');
+            if (! is_dir($cacheDir)) {
+                @mkdir($cacheDir, 0755, true);
+            }
+
+            $cachedJpg = $cacheDir . DIRECTORY_SEPARATOR . md5($absolutePath . '|' . filemtime($absolutePath)) . '.jpg';
+
+            if (! is_file($cachedJpg)) {
+                $srcEsc = str_replace("'", "''", $absolutePath);
+                $dstEsc = str_replace("'", "''", $cachedJpg);
+                $ps = "Add-Type -AssemblyName System.Drawing; "
+                    . "\$s=[System.Drawing.Image]::FromFile('{$srcEsc}'); "
+                    . "\$b=New-Object System.Drawing.Bitmap(\$s.Width,\$s.Height); "
+                    . "\$g=[System.Drawing.Graphics]::FromImage(\$b); "
+                    . "\$g.Clear([System.Drawing.Color]::White); "
+                    . "\$g.DrawImage(\$s,0,0,\$s.Width,\$s.Height); "
+                    . "\$b.Save('{$dstEsc}',[System.Drawing.Imaging.ImageFormat]::Jpeg); "
+                    . "\$g.Dispose(); \$b.Dispose(); \$s.Dispose();";
+                @exec('powershell -NoProfile -NonInteractive -Command ' . escapeshellarg($ps));
+            }
+
+            if (is_file($cachedJpg) && is_readable($cachedJpg)) {
+                $contents = file_get_contents($cachedJpg);
+
+                return $contents !== false ? 'data:image/jpeg;base64,' . base64_encode($contents) : null;
+            }
+        }
+
+        return null;
     }
 
     public function exportReport(Request $request, string $type): StreamedResponse

@@ -4,6 +4,7 @@ namespace App\Filament\Distributor\Resources\StockResource\RelationManagers;
 
 use App\Filament\Distributor\Resources\GrnResource;
 use App\Models\StockBatch;
+use App\Support\Bee2BixConstants;
 use Filament\Actions\Action;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
@@ -46,11 +47,29 @@ class StockBatchesRelationManager extends RelationManager
                 Tables\Columns\TextColumn::make('unit_cost')
                     ->label('Unit Cost')
                     ->money('LKR')
+                    ->description(function (StockBatch $record): ?string {
+                        if (($record->packaging_type ?? 'unit') === 'unit' || (float) $record->pack_cost <= 0) {
+                            return null;
+                        }
+                        $label = Bee2BixConstants::PACKAGING_TYPES[$record->packaging_type] ?? ucfirst((string) $record->packaging_type);
+
+                        return 'LKR ' . number_format((float) $record->pack_cost, 2) . " / {$label}";
+                    })
                     ->sortable(),
 
                 Tables\Columns\TextColumn::make('received_quantity')
                     ->label('Received Qty')
-                    ->formatStateUsing(fn ($state): string => rtrim(rtrim(number_format((float) $state, 2), '0'), '.')),
+                    ->formatStateUsing(fn ($state): string => rtrim(rtrim(number_format((float) $state, 2), '0'), '.'))
+                    ->description(function (StockBatch $record): ?string {
+                        if (($record->packaging_type ?? 'unit') === 'unit') {
+                            return null;
+                        }
+                        $label = Bee2BixConstants::PACKAGING_TYPES[$record->packaging_type] ?? ucfirst((string) $record->packaging_type);
+
+                        return rtrim(rtrim(number_format((float) $record->pack_quantity, 2), '0'), '.')
+                            . " {$label} × "
+                            . rtrim(rtrim(number_format((float) $record->items_per_pack, 2), '0'), '.');
+                    }),
 
                 Tables\Columns\TextColumn::make('remaining_quantity')
                     ->label('Remaining Qty')

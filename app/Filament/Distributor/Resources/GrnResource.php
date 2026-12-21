@@ -6,9 +6,11 @@ use App\Filament\Distributor\Resources\GrnResource\Pages;
 use App\Models\Grn;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
+use App\Support\Bee2BixConstants;
 use App\Support\DistributorContext;
 use App\Support\ProductLookupHelper;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Hidden;
@@ -26,6 +28,7 @@ use Filament\Tables;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Str;
 use UnitEnum;
 
 class GrnResource extends DistributorResourceBase
@@ -49,12 +52,14 @@ class GrnResource extends DistributorResourceBase
     public static function form(Schema $schema): Schema
     {
         return $schema
+            ->columns(1)
             ->components([
                 Section::make('GRN Header Details')
+                    ->columnSpanFull()
                     ->columns(3)
                     ->schema([
                         Hidden::make('type')
-                            ->default(Grn::TYPE_DIRECT),
+                            ->default(Grn::TYPE_PURCHASE_ORDER),
 
                         TextInput::make('grn_invoice_no')
                             ->label('GRN Invoice No')
@@ -102,18 +107,7 @@ class GrnResource extends DistributorResourceBase
                                 $set('type', Grn::TYPE_PURCHASE_ORDER);
                                 $set('supplier_id', $po->supplier_id);
                                 $set('purchase_invoice_no', $po->purchase_invoice_no);
-                                $set('items', $po->items->map(fn ($item) => [
-                                    'product_id' => $item->product_id,
-                                    'barcode' => $item->barcode,
-                                    'product_code' => $item->product_code,
-                                    'product_name' => $item->product_name,
-                                    'product_size' => $item->product_size,
-                                    'measurement_label' => $item->measurement_label,
-                                    'unit_price' => 0,
-                                    'quantity' => (float) $item->ordered_quantity,
-                                    'total_price' => 0,
-                                    'expiry_date' => null,
-                                ])->all());
+                                $set('items', self::mapPurchaseOrderItems($po));
                             }),
 
                         Select::make('supplier_id')
@@ -135,99 +129,255 @@ class GrnResource extends DistributorResourceBase
                     ]),
 
                 Section::make('Received Products & Pricing')
-                    ->description('Enter Barcode or Product Code to load product details, then enter Price Per Unit and Quantity. Stock updates automatically on save.')
+                    ->description('Load product by Barcode or Product Code. Choose Unit, Case, Box, Card, etc., enter items per pack and Price per Pack OR Price per Single Item — total stock units and per-item cost calculate automatically.')
+                    ->columnSpanFull()
                     ->schema([
-                        Repeater::make('items')
-                            ->relationship()
-                            ->label('GRN Line Items')
-                            ->addActionLabel('+ Add Received Product')
-                            ->minItems(1)
-                            ->columns(12)
-                            ->schema([
-                                TextInput::make('barcode')
-                                    ->label('Barcode')
-                                    ->placeholder('Barcode')
-                                    ->live(onBlur: true)
-                                    ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByBarcode($state, $set))
-                                    ->columnSpan(4),
-
-                                TextInput::make('product_code')
-                                    ->label('Product Code')
-                                    ->placeholder('Product Code')
-                                    ->live(onBlur: true)
-                                    ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByProductCode($state, $set))
-                                    ->columnSpan(4),
-
-                                Select::make('product_id')
-                                    ->label('Product')
-                                    ->options(fn () => Product::forCurrentDistributor()
-                                        ->orderBy('name')
-                                        ->get()
-                                        ->mapWithKeys(fn (Product $p) => [
-                                            $p->id => trim("{$p->name}" . ($p->product_code ? " ({$p->product_code})" : '')),
-                                        ]))
-                                    ->searchable()
-                                    ->required()
-                                    ->live()
-                                    ->afterStateUpdated(fn ($state, Set $set) => ProductLookupHelper::fillByProductId($state, $set))
-                                    ->columnSpan(4),
-
-                                TextInput::make('product_name')
-                                    ->label('Product Name')
-                                    ->required()
-                                    ->readOnly()
-                                    ->columnSpan(5),
-
-                                TextInput::make('product_size')
-                                    ->label('Product Size')
-                                    ->readOnly()
-                                    ->columnSpan(2),
-
-                                TextInput::make('measurement_label')
-                                    ->label('Dimension')
-                                    ->readOnly()
-                                    ->columnSpan(2),
-
-                                DatePicker::make('expiry_date')
-                                    ->label('Expiry Date')
-                                    ->columnSpan(3),
-
-                                TextInput::make('unit_price')
-                                    ->label('Price Per Unit (LKR)')
-                                    ->numeric()
-                                    ->prefix('LKR')
-                                    ->minValue(0)
-                                    ->required()
-                                    ->live(onBlur: true)
-                                    ->afterStateUpdated(function ($state, Get $get, Set $set): void {
-                                        $qty = (float) ($get('quantity') ?? 0);
-                                        $set('total_price', round((float) $state * $qty, 2));
-                                    })
-                                    ->columnSpan(4),
-
-                                TextInput::make('quantity')
-                                    ->label('Quantity')
-                                    ->numeric()
-                                    ->minValue(0.01)
-                                    ->default(1)
-                                    ->required()
-                                    ->live(onBlur: true)
-                                    ->afterStateUpdated(function ($state, Get $get, Set $set): void {
-                                        $unitPrice = (float) ($get('unit_price') ?? 0);
-                                        $set('total_price', round($unitPrice * (float) $state, 2));
-                                    })
-                                    ->columnSpan(4),
-
-                                TextInput::make('total_price')
-                                    ->label('Total Price (LKR)')
-                                    ->numeric()
-                                    ->prefix('LKR')
-                                    ->readOnly()
-                                    ->default(0)
-                                    ->columnSpan(4),
-                            ]),
+                        self::makeItemsRepeater(
+                            defaultItems: request()->filled('purchase_order_id') ? 0 : 1,
+                        ),
                     ]),
             ]);
+    }
+
+    public static function makeItemsRepeater(int $defaultItems = 1): Repeater
+    {
+        return Repeater::make('items')
+            ->label('GRN Line Items')
+            ->addActionLabel('+ Add Received Product')
+            ->defaultItems($defaultItems)
+            ->minItems(1)
+            ->columns(12)
+            ->schema([
+                TextInput::make('barcode')
+                    ->label('Barcode')
+                    ->placeholder('Barcode')
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByBarcode($state, $set))
+                    ->columnSpan(4),
+
+                TextInput::make('product_code')
+                    ->label('Product Code')
+                    ->placeholder('Product Code')
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByProductCode($state, $set))
+                    ->columnSpan(4),
+
+                Select::make('product_id')
+                    ->label('Product')
+                    ->options(fn () => Product::forCurrentDistributor()
+                        ->orderBy('name')
+                        ->get()
+                        ->mapWithKeys(fn (Product $p) => [
+                            $p->id => trim("{$p->name}" . ($p->product_code ? " ({$p->product_code})" : '')),
+                        ]))
+                    ->searchable()
+                    ->required()
+                    ->live()
+                    ->afterStateUpdated(fn ($state, Set $set) => ProductLookupHelper::fillByProductId($state, $set))
+                    ->columnSpan(4),
+
+                TextInput::make('product_name')
+                    ->label('Product Name')
+                    ->required()
+                    ->readOnly()
+                    ->columnSpan(5),
+
+                TextInput::make('product_size')
+                    ->label('Product Size')
+                    ->readOnly()
+                    ->columnSpan(2),
+
+                TextInput::make('measurement_label')
+                    ->label('Dimension')
+                    ->readOnly()
+                    ->columnSpan(2),
+
+                DatePicker::make('expiry_date')
+                    ->label('Expiry Date')
+                    ->columnSpan(3),
+
+                Select::make('packaging_type')
+                    ->label('Received Packaging')
+                    ->options(Bee2BixConstants::PACKAGING_TYPES)
+                    ->default('unit')
+                    ->required()
+                    ->live()
+                    ->afterStateUpdated(function (?string $state, Get $get, Set $set): void {
+                        $itemsPerPack = match ($state) {
+                            'unit' => 1,
+                            'dozen' => 12,
+                            default => max(1, (float) ($get('items_per_pack') ?? 1)),
+                        };
+                        $set('items_per_pack', $itemsPerPack);
+                        self::recalculateGrnRow($get, $set, itemsPerPackOverride: $itemsPerPack);
+                    })
+                    ->columnSpan(3),
+
+                TextInput::make('pack_quantity')
+                    ->label(fn (Get $get): string => match ($get('packaging_type')) {
+                        'unit', null => 'Qty (Units)',
+                        default => 'Qty (' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Packs') . 's)',
+                    })
+                    ->numeric()
+                    ->minValue(0.01)
+                    ->default(1)
+                    ->required()
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                        self::recalculateGrnRow($get, $set, packQtyOverride: (float) $state);
+                    })
+                    ->columnSpan(3),
+
+                TextInput::make('items_per_pack')
+                    ->label(fn (Get $get): string => match ($get('packaging_type')) {
+                        'unit', null => 'Items / Unit',
+                        default => 'Items per ' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Pack'),
+                    })
+                    ->numeric()
+                    ->minValue(1)
+                    ->default(1)
+                    ->required()
+                    ->readOnly(fn (Get $get): bool => ($get('packaging_type') ?? 'unit') === 'unit')
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                        self::recalculateGrnRow($get, $set, itemsPerPackOverride: max(1, (float) $state));
+                    })
+                    ->columnSpan(3),
+
+                TextInput::make('quantity')
+                    ->label('Total Stock Items')
+                    ->numeric()
+                    ->minValue(0.01)
+                    ->default(1)
+                    ->readOnly()
+                    ->required()
+                    ->columnSpan(3),
+
+                TextInput::make('pack_price')
+                    ->label(fn (Get $get): string => match ($get('packaging_type')) {
+                        'unit', null => 'Price Per Unit (LKR)',
+                        default => 'Price Per ' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Pack') . ' (LKR)',
+                    })
+                    ->numeric()
+                    ->prefix('LKR')
+                    ->minValue(0)
+                    ->default(0)
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                        $packPrice = (float) $state;
+                        $itemsPerPack = max(1, (float) ($get('items_per_pack') ?? 1));
+                        $packQty = (float) ($get('pack_quantity') ?? 1);
+                        $unitPrice = round($packPrice / $itemsPerPack, 2);
+
+                        $set('unit_price', $unitPrice);
+                        $set('total_price', round($packPrice * $packQty, 2));
+                    })
+                    ->columnSpan(4),
+
+                TextInput::make('unit_price')
+                    ->label('Price Per Single Item (LKR)')
+                    ->numeric()
+                    ->prefix('LKR')
+                    ->minValue(0)
+                    ->default(0)
+                    ->required()
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                        $unitPrice = (float) $state;
+                        $itemsPerPack = max(1, (float) ($get('items_per_pack') ?? 1));
+                        $packQty = (float) ($get('pack_quantity') ?? 1);
+                        $totalItems = round($packQty * $itemsPerPack, 2);
+
+                        $set('pack_price', round($unitPrice * $itemsPerPack, 2));
+                        $set('quantity', $totalItems);
+                        $set('total_price', round($unitPrice * $totalItems, 2));
+                    })
+                    ->columnSpan(4),
+
+                TextInput::make('total_price')
+                    ->label('Total Price (LKR)')
+                    ->numeric()
+                    ->prefix('LKR')
+                    ->readOnly()
+                    ->default(0)
+                    ->columnSpan(4),
+            ]);
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public static function mapPurchaseOrderItems(PurchaseOrder $po): array
+    {
+        $po->loadMissing('items.product.measurement');
+
+        $mapped = [];
+
+        foreach ($po->items as $item) {
+            $packagingType = $item->packaging_type ?: 'unit';
+            $itemsPerPack = max(1.0, (float) ($item->items_per_pack ?: 1));
+            $orderedQty = (float) ($item->ordered_quantity ?: 1);
+            $packQty = (float) ($item->pack_quantity ?: 0);
+
+            if ($packagingType === 'unit' && $itemsPerPack <= 1.0 && $packQty <= 1.0 && $orderedQty > 1.0) {
+                $packQty = $orderedQty;
+            } elseif ($packQty <= 0) {
+                $packQty = $orderedQty;
+            }
+
+            $totalItems = round($packQty * $itemsPerPack, 2);
+
+            $mapped[(string) Str::uuid()] = [
+                'product_id' => $item->product_id,
+                'barcode' => $item->barcode ?? $item->product?->barcode,
+                'product_code' => $item->product_code ?? $item->product?->product_code,
+                'product_name' => $item->product_name ?: ($item->product?->name ?? ''),
+                'product_size' => $item->product_size ?? $item->product?->product_size,
+                'measurement_label' => $item->measurement_label ?? $item->product?->measurement?->symbol ?? '',
+                'packaging_type' => $packagingType,
+                'pack_quantity' => $packQty,
+                'items_per_pack' => $itemsPerPack,
+                'quantity' => $totalItems,
+                'pack_price' => 0,
+                'unit_price' => 0,
+                'total_price' => 0,
+                'expiry_date' => null,
+            ];
+        }
+
+        return $mapped;
+    }
+
+    private static function recalculateGrnRow(
+        Get $get,
+        Set $set,
+        ?float $packQtyOverride = null,
+        ?float $itemsPerPackOverride = null,
+    ): void {
+        $packQty = $packQtyOverride ?? (float) ($get('pack_quantity') ?? 1);
+        $itemsPerPack = $itemsPerPackOverride ?? max(1, (float) ($get('items_per_pack') ?? 1));
+        $totalItems = round($packQty * $itemsPerPack, 2);
+        $set('quantity', $totalItems);
+
+        $packPrice = (float) ($get('pack_price') ?? 0);
+        $unitPrice = (float) ($get('unit_price') ?? 0);
+
+        if ($packPrice > 0) {
+            $computedUnit = round($packPrice / $itemsPerPack, 2);
+            $set('unit_price', $computedUnit);
+            $set('total_price', round($packPrice * $packQty, 2));
+        } elseif ($unitPrice > 0) {
+            $computedPack = round($unitPrice * $itemsPerPack, 2);
+            $set('pack_price', $computedPack);
+            $set('total_price', round($unitPrice * $totalItems, 2));
+        } else {
+            $set('total_price', 0);
+        }
+    }
+
+    public static function formatQty(mixed $value): string
+    {
+        return rtrim(rtrim(number_format((float) $value, 2, '.', ''), '0'), '.');
     }
 
     public static function infolist(Schema $schema): Schema
@@ -235,6 +385,7 @@ class GrnResource extends DistributorResourceBase
         return $schema
             ->components([
                 Section::make('GRN Summary')
+                    ->columnSpanFull()
                     ->columns(4)
                     ->schema([
                         TextEntry::make('grn_invoice_no')->label('GRN Invoice No')->badge()->color('primary'),
@@ -251,15 +402,31 @@ class GrnResource extends DistributorResourceBase
                     ]),
 
                 Section::make('Received Stock Items (GRN Batch Lines)')
+                    ->columnSpanFull()
                     ->schema([
                         RepeatableEntry::make('items')
                             ->hiddenLabel()
                             ->columns(6)
                             ->schema([
                                 TextEntry::make('product_name')->label('Product Name')->weight('bold')->columnSpan(2),
-                                TextEntry::make('product_size')->label('Size')->placeholder('—'),
-                                TextEntry::make('unit_price')->label('Unit Price')->money('LKR'),
-                                TextEntry::make('quantity')->label('Qty'),
+                                TextEntry::make('packaging_type')
+                                    ->label('Pack Breakdown')
+                                    ->formatStateUsing(function ($state, $record): string {
+                                        $label = Bee2BixConstants::PACKAGING_TYPES[$state ?? 'unit'] ?? ucfirst((string) $state);
+                                        if (($state ?? 'unit') === 'unit') {
+                                            return self::formatQty($record->quantity) . ' Unit(s)';
+                                        }
+
+                                        return self::formatQty($record->pack_quantity)
+                                            . " {$label} × "
+                                            . self::formatQty($record->items_per_pack);
+                                    }),
+                                TextEntry::make('quantity')
+                                    ->label('Total Items')
+                                    ->badge()
+                                    ->color('success')
+                                    ->formatStateUsing(fn ($state): string => self::formatQty($state)),
+                                TextEntry::make('unit_price')->label('Item Cost')->money('LKR'),
                                 TextEntry::make('total_price')->label('Total Price')->money('LKR')->weight('bold'),
                             ]),
                     ]),
@@ -279,17 +446,10 @@ class GrnResource extends DistributorResourceBase
                     ->sortable()
                     ->copyable(),
 
-                Tables\Columns\TextColumn::make('type')
-                    ->label('Type')
-                    ->badge()
-                    ->formatStateUsing(fn (string $state): string => $state === Grn::TYPE_PURCHASE_ORDER ? 'PO GRN' : 'Direct GRN')
-                    ->color(fn (string $state): string => $state === Grn::TYPE_PURCHASE_ORDER ? 'info' : 'warning')
-                    ->sortable(),
-
-                Tables\Columns\TextColumn::make('purchase_invoice_no')
+                Tables\Columns\ViewColumn::make('purchase_invoice_no')
                     ->label('PO Invoice No')
-                    ->placeholder('—')
-                    ->searchable(),
+                    ->view('filament.distributor.tables.columns.grn-source')
+                    ->searchable(['purchase_invoice_no']),
 
                 Tables\Columns\TextColumn::make('supplier.name')
                     ->label('Supplier')
@@ -316,6 +476,7 @@ class GrnResource extends DistributorResourceBase
             ])
             ->filters([
                 SelectFilter::make('type')
+                    ->label('Source')
                     ->options([
                         Grn::TYPE_PURCHASE_ORDER => 'Purchase Order GRN',
                         Grn::TYPE_DIRECT => 'Direct GRN',
@@ -323,9 +484,30 @@ class GrnResource extends DistributorResourceBase
             ])
             ->recordActions([
                 ViewAction::make()->color('gray'),
+                static::makeDownloadPdfAction(),
+                static::makePrintPdfAction(),
             ])
             ->emptyStateHeading('No GRNs recorded yet')
             ->emptyStateDescription('Receive goods via a Purchase Order or Direct GRN to automatically update batch-wise stock.');
+    }
+
+    public static function makeDownloadPdfAction(): Action
+    {
+        return Action::make('downloadPdf')
+            ->label('Download')
+            ->icon('heroicon-o-arrow-down-tray')
+            ->color('primary')
+            ->url(fn (Grn $record): string => route('distributor.grns.pdf', ['grn' => $record->id, 'mode' => 'download']));
+    }
+
+    public static function makePrintPdfAction(): Action
+    {
+        return Action::make('printPdf')
+            ->label('Print')
+            ->icon('heroicon-o-printer')
+            ->color('info')
+            ->openUrlInNewTab()
+            ->url(fn (Grn $record): string => route('distributor.grns.pdf', ['grn' => $record->id, 'mode' => 'print']));
     }
 
     public static function getPages(): array

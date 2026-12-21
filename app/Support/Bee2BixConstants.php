@@ -25,6 +25,22 @@ final class Bee2BixConstants
         'Enterprise' => 'Enterprise (LKR 34,900/mo)',
     ];
 
+    /** @var array<string, string> */
+    public const PACKAGING_TYPES = [
+        'unit' => 'Unit / Single Item',
+        'case' => 'Case',
+        'box' => 'Box',
+        'carton' => 'Carton',
+        'card' => 'Card / Strip',
+        'pack' => 'Pack',
+        'dozen' => 'Dozen (12)',
+        'bundle' => 'Bundle',
+        'tray' => 'Tray',
+        'crate' => 'Crate',
+        'bag' => 'Bag / Sack',
+        'roll' => 'Roll',
+    ];
+
     /**
      * @return array<string, string>
      */

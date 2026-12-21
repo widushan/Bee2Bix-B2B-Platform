@@ -5,6 +5,7 @@ namespace App\Filament\Distributor\Resources;
 use App\Filament\Distributor\Resources\PurchaseOrderResource\Pages;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
+use App\Support\Bee2BixConstants;
 use App\Support\DistributorContext;
 use App\Support\ProductLookupHelper;
 use BackedEnum;
@@ -20,6 +21,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables;
@@ -43,8 +45,10 @@ class PurchaseOrderResource extends DistributorResourceBase
     public static function form(Schema $schema): Schema
     {
         return $schema
+            ->columns(1)
             ->components([
                 Section::make('Purchase Order Details')
+                    ->columnSpanFull()
                     ->columns(2)
                     ->schema([
                         TextInput::make('purchase_invoice_no')
@@ -79,28 +83,29 @@ class PurchaseOrderResource extends DistributorResourceBase
                     ]),
 
                 Section::make('Select Products')
-                    ->description('Enter a Barcode or Product Code (or pick from the Product dropdown) to auto-load Product Name, Size, and Dimension.')
+                    ->description('Enter a Barcode or Product Code (or pick from Product Lookup) to auto-load Product Name, Size, and Dimension. Choose Unit, Case, Box, Card, etc. to calculate total single items automatically.')
+                    ->columnSpanFull()
                     ->schema([
                         Repeater::make('items')
                             ->relationship()
                             ->label('Order Line Items')
                             ->addActionLabel('+ Add Product Line')
                             ->minItems(1)
-                            ->columns(6)
+                            ->columns(12)
                             ->schema([
                                 TextInput::make('barcode')
                                     ->label('Barcode (Optional)')
                                     ->placeholder('Scan or type barcode')
                                     ->live(onBlur: true)
                                     ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByBarcode($state, $set))
-                                    ->columnSpan(2),
+                                    ->columnSpan(4),
 
                                 TextInput::make('product_code')
                                     ->label('Product Code (Optional)')
                                     ->placeholder('Type product code')
                                     ->live(onBlur: true)
                                     ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByProductCode($state, $set))
-                                    ->columnSpan(2),
+                                    ->columnSpan(4),
 
                                 Select::make('product_id')
                                     ->label('Product Lookup')
@@ -114,31 +119,83 @@ class PurchaseOrderResource extends DistributorResourceBase
                                     ->required()
                                     ->live()
                                     ->afterStateUpdated(fn ($state, Set $set) => ProductLookupHelper::fillByProductId($state, $set))
-                                    ->columnSpan(2),
+                                    ->columnSpan(4),
 
                                 TextInput::make('product_name')
                                     ->label('Product Name')
                                     ->required()
                                     ->readOnly()
-                                    ->columnSpan(3),
+                                    ->columnSpan(6),
 
                                 TextInput::make('product_size')
                                     ->label('Product Size')
                                     ->readOnly()
-                                    ->columnSpan(1),
+                                    ->columnSpan(3),
 
                                 TextInput::make('measurement_label')
                                     ->label('Dimension')
                                     ->readOnly()
-                                    ->columnSpan(1),
+                                    ->columnSpan(3),
 
-                                TextInput::make('ordered_quantity')
-                                    ->label('Order Qty')
+                                Select::make('packaging_type')
+                                    ->label('Order Unit / Packaging')
+                                    ->options(Bee2BixConstants::PACKAGING_TYPES)
+                                    ->default('unit')
+                                    ->required()
+                                    ->live()
+                                    ->afterStateUpdated(function (?string $state, Get $get, Set $set): void {
+                                        $packQty = max(0.01, (float) ($get('pack_quantity') ?? 1));
+                                        $itemsPerPack = match ($state) {
+                                            'unit' => 1,
+                                            'dozen' => 12,
+                                            default => max(1, (float) ($get('items_per_pack') ?? 1)),
+                                        };
+                                        $set('items_per_pack', $itemsPerPack);
+                                        $set('ordered_quantity', round($packQty * $itemsPerPack, 2));
+                                    })
+                                    ->columnSpan(3),
+
+                                TextInput::make('pack_quantity')
+                                    ->label(fn (Get $get): string => match ($get('packaging_type')) {
+                                        'unit', null => 'Qty (Units)',
+                                        default => 'Qty (' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Packs') . 's)',
+                                    })
                                     ->numeric()
                                     ->minValue(0.01)
                                     ->default(1)
                                     ->required()
-                                    ->columnSpan(1),
+                                    ->live(onBlur: true)
+                                    ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                                        $itemsPerPack = max(1, (float) ($get('items_per_pack') ?? 1));
+                                        $set('ordered_quantity', round((float) $state * $itemsPerPack, 2));
+                                    })
+                                    ->columnSpan(3),
+
+                                TextInput::make('items_per_pack')
+                                    ->label(fn (Get $get): string => match ($get('packaging_type')) {
+                                        'unit', null => 'Items / Unit',
+                                        default => 'Items per ' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Pack'),
+                                    })
+                                    ->numeric()
+                                    ->minValue(1)
+                                    ->default(1)
+                                    ->required()
+                                    ->readOnly(fn (Get $get): bool => ($get('packaging_type') ?? 'unit') === 'unit')
+                                    ->live(onBlur: true)
+                                    ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                                        $packQty = (float) ($get('pack_quantity') ?? 1);
+                                        $itemsPerPack = max(1, (float) $state);
+                                        $set('ordered_quantity', round($packQty * $itemsPerPack, 2));
+                                    })
+                                    ->columnSpan(3),
+
+                                TextInput::make('ordered_quantity')
+                                    ->label('Total Single Items')
+                                    ->numeric()
+                                    ->default(1)
+                                    ->readOnly()
+                                    ->required()
+                                    ->columnSpan(3),
                             ]),
                     ]),
             ]);
@@ -149,6 +206,7 @@ class PurchaseOrderResource extends DistributorResourceBase
         return $schema
             ->components([
                 Section::make('Purchase Order Summary')
+                    ->columnSpanFull()
                     ->columns(4)
                     ->schema([
                         TextEntry::make('purchase_invoice_no')->label('Purchase Invoice No')->badge()->color('primary'),
@@ -166,16 +224,32 @@ class PurchaseOrderResource extends DistributorResourceBase
                     ]),
 
                 Section::make('Ordered Products')
+                    ->columnSpanFull()
                     ->schema([
                         RepeatableEntry::make('items')
                             ->hiddenLabel()
                             ->columns(6)
                             ->schema([
-                                TextEntry::make('barcode')->label('Barcode')->placeholder('—'),
-                                TextEntry::make('product_code')->label('Product Code')->placeholder('—'),
                                 TextEntry::make('product_name')->label('Product Name')->weight('bold')->columnSpan(2),
                                 TextEntry::make('product_size')->label('Size')->placeholder('—'),
-                                TextEntry::make('measurement_label')->label('Dimension')->placeholder('—'),
+                                TextEntry::make('measurement_label')->label('Dim.')->placeholder('—'),
+                                TextEntry::make('packaging_type')
+                                    ->label('Pack Breakdown')
+                                    ->formatStateUsing(function ($state, $record): string {
+                                        $label = Bee2BixConstants::PACKAGING_TYPES[$state ?? 'unit'] ?? ucfirst((string) $state);
+                                        if (($state ?? 'unit') === 'unit') {
+                                            return rtrim(rtrim(number_format((float) $record->ordered_quantity, 2), '0'), '.') . ' Unit(s)';
+                                        }
+
+                                        return rtrim(rtrim(number_format((float) $record->pack_quantity, 2), '0'), '.')
+                                            . " {$label} × "
+                                            . rtrim(rtrim(number_format((float) $record->items_per_pack, 2), '0'), '.');
+                                    }),
+                                TextEntry::make('ordered_quantity')
+                                    ->label('Total Items')
+                                    ->badge()
+                                    ->color('info')
+                                    ->formatStateUsing(fn ($state): string => rtrim(rtrim(number_format((float) $state, 2, '.', ''), '0'), '.')),
                             ]),
                     ]),
             ]);

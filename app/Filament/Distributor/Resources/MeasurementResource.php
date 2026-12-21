@@ -79,12 +79,6 @@ class MeasurementResource extends DistributorResourceBase
                     ->sortable()
                     ->weight('bold'),
 
-                Tables\Columns\TextColumn::make('products_count')
-                    ->label('Products')
-                    ->counts('products')
-                    ->badge()
-                    ->color('gray'),
-
                 Tables\Columns\IconColumn::make('is_active')
                     ->label('Active')
                     ->boolean()

@@ -8,4 +8,12 @@ use Filament\Resources\Pages\ViewRecord;
 class ViewGrn extends ViewRecord
 {
     protected static string $resource = GrnResource::class;
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            GrnResource::makeDownloadPdfAction(),
+            GrnResource::makePrintPdfAction(),
+        ];
+    }
 }

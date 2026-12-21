@@ -4,6 +4,7 @@ namespace App\Filament\Distributor\Resources\GrnResource\Pages;
 
 use App\Filament\Distributor\Resources\GrnResource;
 use App\Models\Grn;
+use App\Models\GrnItem;
 use App\Models\PurchaseOrder;
 use App\Services\InventoryService;
 use App\Support\DistributorContext;
@@ -14,6 +15,9 @@ class CreateGrn extends CreateRecord
 {
     protected static string $resource = GrnResource::class;
 
+    /** @var list<array<string, mixed>> */
+    protected array $grnItemsPayload = [];
+
     public function getTitle(): string
     {
         return request()->filled('purchase_order_id')
@@ -23,8 +27,6 @@ class CreateGrn extends CreateRecord
 
     protected function fillForm(): void
     {
-        parent::fillForm();
-
         $poId = request()->integer('purchase_order_id');
         if ($poId > 0) {
             $po = PurchaseOrder::forCurrentDistributor()
@@ -32,6 +34,8 @@ class CreateGrn extends CreateRecord
                 ->find($poId);
 
             if ($po) {
+                $this->callHook('beforeFill');
+
                 $this->form->fill([
                     'type' => Grn::TYPE_PURCHASE_ORDER,
                     'grn_invoice_no' => Grn::generateInvoiceNo((int) DistributorContext::id()),
@@ -39,25 +43,24 @@ class CreateGrn extends CreateRecord
                     'purchase_invoice_no' => $po->purchase_invoice_no,
                     'supplier_id' => $po->supplier_id,
                     'received_date' => now()->toDateString(),
-                    'items' => $po->items->map(fn ($item) => [
-                        'product_id' => $item->product_id,
-                        'barcode' => $item->barcode,
-                        'product_code' => $item->product_code,
-                        'product_name' => $item->product_name,
-                        'product_size' => $item->product_size,
-                        'measurement_label' => $item->measurement_label,
-                        'unit_price' => 0,
-                        'quantity' => (float) $item->ordered_quantity,
-                        'total_price' => 0,
-                        'expiry_date' => null,
-                    ])->all(),
+                    'notes' => $po->notes,
+                    'items' => GrnResource::mapPurchaseOrderItems($po),
                 ]);
+
+                $this->callHook('afterFill');
+
+                return;
             }
         }
+
+        parent::fillForm();
     }
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
+        $this->grnItemsPayload = array_values($data['items'] ?? []);
+        unset($data['items']);
+
         $data['type'] = filled($data['purchase_order_id'] ?? null)
             ? Grn::TYPE_PURCHASE_ORDER
             : Grn::TYPE_DIRECT;
@@ -69,6 +72,30 @@ class CreateGrn extends CreateRecord
     {
         /** @var Grn $grn */
         $grn = $this->record;
+
+        foreach ($this->grnItemsPayload as $row) {
+            if (blank($row['product_id'] ?? null)) {
+                continue;
+            }
+
+            GrnItem::create([
+                'grn_id' => $grn->id,
+                'product_id' => $row['product_id'],
+                'barcode' => $row['barcode'] ?? null,
+                'product_code' => $row['product_code'] ?? null,
+                'product_name' => $row['product_name'] ?? '',
+                'product_size' => $row['product_size'] ?? null,
+                'measurement_label' => $row['measurement_label'] ?? null,
+                'packaging_type' => $row['packaging_type'] ?? 'unit',
+                'pack_quantity' => (float) ($row['pack_quantity'] ?? 1),
+                'items_per_pack' => (float) ($row['items_per_pack'] ?? 1),
+                'pack_price' => (float) ($row['pack_price'] ?? 0),
+                'unit_price' => (float) ($row['unit_price'] ?? 0),
+                'quantity' => (float) ($row['quantity'] ?? 1),
+                'total_price' => (float) ($row['total_price'] ?? 0),
+                'expiry_date' => $row['expiry_date'] ?? null,
+            ]);
+        }
 
         app(InventoryService::class)->finalizeGrn($grn);
 
