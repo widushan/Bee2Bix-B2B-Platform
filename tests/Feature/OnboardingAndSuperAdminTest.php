@@ -201,6 +201,19 @@ class OnboardingAndSuperAdminTest extends TestCase
             'is_active' => true,
         ]);
 
+        Distributor::create([
+            'user_id' => $distributorUser->id,
+            'business_name' => 'Kasun Wholesale',
+            'owner_name' => 'Kasun Distributor',
+            'personal_contact' => '+94 77 111 2222',
+            'personal_email' => 'kasun@bee2bix.lk',
+            'industry_type' => 'FMCG & Grocery Wholesale',
+            'location_address' => 'Colombo 11',
+            'business_contact' => '+94 11 111 2222',
+            'business_email' => 'distributor@bee2bix.lk',
+            'status' => Distributor::STATUS_ACTIVE,
+        ]);
+
         $this->postJson('/login', [
             'email' => $distributorUser->email,
             'password' => 'Dist@#2027',

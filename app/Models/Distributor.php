@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Support\Bee2BixConstants;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
 class Distributor extends Model
@@ -60,6 +61,26 @@ class Distributor extends Model
                 $distributor->approved_at = now();
             }
         });
+
+        static::created(function (Distributor $distributor): void {
+            $distributor->seedDefaultMeasurements();
+        });
+    }
+
+    public function seedDefaultMeasurements(): void
+    {
+        foreach (Measurement::DEFAULT_UNITS as $unit) {
+            Measurement::firstOrCreate(
+                [
+                    'distributor_id' => $this->id,
+                    'symbol' => $unit['symbol'],
+                ],
+                [
+                    'name' => $unit['name'],
+                    'is_active' => true,
+                ],
+            );
+        }
     }
 
     public static function generateDistributorCode(): string
@@ -99,5 +120,55 @@ class Distributor extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function suppliers(): HasMany
+    {
+        return $this->hasMany(Supplier::class);
+    }
+
+    public function measurements(): HasMany
+    {
+        return $this->hasMany(Measurement::class);
+    }
+
+    public function productCategories(): HasMany
+    {
+        return $this->hasMany(ProductCategory::class);
+    }
+
+    public function products(): HasMany
+    {
+        return $this->hasMany(Product::class);
+    }
+
+    public function purchaseOrders(): HasMany
+    {
+        return $this->hasMany(PurchaseOrder::class);
+    }
+
+    public function grns(): HasMany
+    {
+        return $this->hasMany(Grn::class);
+    }
+
+    public function stockBatches(): HasMany
+    {
+        return $this->hasMany(StockBatch::class);
+    }
+
+    public function salesReps(): HasMany
+    {
+        return $this->hasMany(SalesRep::class);
+    }
+
+    public function shops(): HasMany
+    {
+        return $this->hasMany(Shop::class);
+    }
+
+    public function orders(): HasMany
+    {
+        return $this->hasMany(Order::class);
     }
 }

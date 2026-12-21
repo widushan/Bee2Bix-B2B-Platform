@@ -1,0 +1,320 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Distributor;
+use App\Models\Grn;
+use App\Models\GrnItem;
+use App\Models\Measurement;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\Product;
+use App\Models\ProductCategory;
+use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderItem;
+use App\Models\Shop;
+use App\Models\ShopPayment;
+use App\Models\ShopReturn;
+use App\Models\StockBatch;
+use App\Models\Supplier;
+use App\Models\SupplierReturn;
+use App\Models\User;
+use App\Services\InventoryService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+class DistributorPortalTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function createDistributorAccount(string $email, string $businessName): array
+    {
+        $user = User::create([
+            'name' => "{$businessName} Owner",
+            'email' => $email,
+            'password' => Hash::make('Dist@#2027'),
+            'role' => User::ROLE_DISTRIBUTOR,
+            'is_active' => true,
+        ]);
+
+        $distributor = Distributor::create([
+            'user_id' => $user->id,
+            'business_name' => $businessName,
+            'owner_name' => "{$businessName} Owner",
+            'personal_contact' => '+94 77 123 4567',
+            'personal_email' => $email,
+            'industry_type' => 'FMCG & Grocery Wholesale',
+            'location_address' => 'No. 10, Pettah, Colombo 11',
+            'business_contact' => '+94 11 234 5678',
+            'business_email' => $email,
+            'subscription_plan' => 'Growth',
+            'subscription_status' => Distributor::SUBSCRIPTION_ACTIVE,
+            'status' => Distributor::STATUS_ACTIVE,
+        ]);
+
+        return [$user, $distributor];
+    }
+
+    public function test_distributor_creation_auto_seeds_standard_measurements_and_portal_pages_load(): void
+    {
+        [$user, $distributor] = $this->createDistributorAccount('gocart@test.lk', 'Go Cart Wholesale');
+
+        $this->assertSame(10, Measurement::where('distributor_id', $distributor->id)->count());
+        $this->assertTrue(Measurement::where('distributor_id', $distributor->id)->where('symbol', 'kg')->exists());
+        $this->assertTrue(Measurement::where('distributor_id', $distributor->id)->where('symbol', 'bottle')->exists());
+
+        $routes = [
+            '/distributor',
+            '/distributor/suppliers',
+            '/distributor/measurements',
+            '/distributor/product-categories',
+            '/distributor/products',
+            '/distributor/products/create',
+            '/distributor/purchase-orders',
+            '/distributor/purchase-orders/create',
+            '/distributor/grns',
+            '/distributor/grns/create',
+            '/distributor/stock',
+            '/distributor/orders',
+            '/distributor/orders/create',
+            '/distributor/shop-payments',
+            '/distributor/supplier-returns',
+            '/distributor/shop-returns',
+            '/distributor/sales-reps',
+            '/distributor/shops',
+            '/distributor/reports',
+        ];
+
+        foreach ($routes as $url) {
+            $this->actingAs($user)->get($url)->assertOk();
+        }
+    }
+
+    public function test_po_to_grn_batch_stock_order_deduction_invoice_payment_and_returns_workflow(): void
+    {
+        [$user, $distributor] = $this->createDistributorAccount('alpha@test.lk', 'Alpha Distributors');
+        [$otherUser, $otherDistributor] = $this->createDistributorAccount('beta@test.lk', 'Beta Distributors');
+
+        $supplier = Supplier::create([
+            'distributor_id' => $distributor->id,
+            'name' => 'Ceylon Foods Ltd',
+            'phone' => '+94 11 555 0001',
+        ]);
+
+        $category = ProductCategory::create([
+            'distributor_id' => $distributor->id,
+            'name' => 'Dairy',
+        ]);
+
+        $measurement = Measurement::where('distributor_id', $distributor->id)->where('symbol', 'g')->firstOrFail();
+
+        $product = Product::create([
+            'distributor_id' => $distributor->id,
+            'product_category_id' => $category->id,
+            'measurement_id' => $measurement->id,
+            'barcode' => '4791000011111',
+            'product_code' => 'MLK-400',
+            'name' => 'Highland Milk Powder',
+            'product_size' => '400',
+            'wholesale_price' => 1100.00,
+            'discount_percentage' => 10,
+            'reorder_level' => 5,
+        ]);
+
+        // 1. Purchase Order
+        $po = PurchaseOrder::create([
+            'distributor_id' => $distributor->id,
+            'supplier_id' => $supplier->id,
+            'purchase_invoice_no' => 'PO-TEST-001',
+            'order_date' => now()->toDateString(),
+        ]);
+
+        PurchaseOrderItem::create([
+            'purchase_order_id' => $po->id,
+            'product_id' => $product->id,
+            'barcode' => $product->barcode,
+            'product_code' => $product->product_code,
+            'product_name' => $product->name,
+            'product_size' => $product->product_size,
+            'measurement_label' => 'g',
+            'ordered_quantity' => 50,
+        ]);
+
+        // 2. PO-based GRN -> Creates Batch 1 (50 units @ 900)
+        $grn1 = Grn::create([
+            'distributor_id' => $distributor->id,
+            'supplier_id' => $supplier->id,
+            'purchase_order_id' => $po->id,
+            'purchase_invoice_no' => $po->purchase_invoice_no,
+            'grn_invoice_no' => 'GRN-TEST-001',
+            'type' => Grn::TYPE_PURCHASE_ORDER,
+            'received_date' => now()->subDays(2)->toDateString(),
+        ]);
+
+        GrnItem::create([
+            'grn_id' => $grn1->id,
+            'product_id' => $product->id,
+            'barcode' => $product->barcode,
+            'product_code' => $product->product_code,
+            'product_name' => $product->name,
+            'product_size' => '400',
+            'measurement_label' => 'g',
+            'unit_price' => 900,
+            'quantity' => 50,
+            'total_price' => 45000,
+        ]);
+
+        $inventory = app(InventoryService::class);
+        $inventory->finalizeGrn($grn1);
+
+        $po->refresh();
+        $product->refresh();
+        $this->assertSame(PurchaseOrder::STATUS_RECEIVED, $po->status);
+        $this->assertEquals(50.0, (float) $product->stock_quantity);
+
+        // 3. Direct GRN -> Creates Batch 2 (30 units @ 950)
+        $grn2 = Grn::create([
+            'distributor_id' => $distributor->id,
+            'supplier_id' => $supplier->id,
+            'grn_invoice_no' => 'GRN-DIRECT-002',
+            'type' => Grn::TYPE_DIRECT,
+            'received_date' => now()->toDateString(),
+        ]);
+
+        GrnItem::create([
+            'grn_id' => $grn2->id,
+            'product_id' => $product->id,
+            'barcode' => $product->barcode,
+            'product_code' => $product->product_code,
+            'product_name' => $product->name,
+            'product_size' => '400',
+            'measurement_label' => 'g',
+            'unit_price' => 950,
+            'quantity' => 30,
+            'total_price' => 28500,
+        ]);
+
+        $inventory->finalizeGrn($grn2);
+        $product->refresh();
+        $this->assertEquals(80.0, (float) $product->stock_quantity);
+        $this->assertSame(2, StockBatch::where('product_id', $product->id)->count());
+
+        // Batch-wise Stock View page loads & shows both GRN batches
+        $this->actingAs($user)
+            ->get("/distributor/stock/{$product->id}")
+            ->assertOk()
+            ->assertSee('Highland Milk Powder');
+
+        // Tenant isolation: Beta Distributor cannot view Alpha's product stock
+        $this->flushSession();
+        $this->actingAs($otherUser)
+            ->get("/distributor/stock/{$product->id}")
+            ->assertNotFound();
+
+        $this->flushSession();
+
+        // 4. Shop & Credit Order -> Accept (FIFO deducts 60 units: 50 from Batch 1 + 10 from Batch 2)
+        $shop = Shop::create([
+            'distributor_id' => $distributor->id,
+            'shop_name' => 'Perera Mini Mart',
+            'owner_name' => 'Saman Perera',
+            'contact_no' => '+94 77 888 9999',
+            'location' => 'Nugegoda',
+            'email' => 'perera@shop.lk',
+            'credit_limit' => 100000,
+            'credit_balance' => 0,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        $order = Order::create([
+            'distributor_id' => $distributor->id,
+            'shop_id' => $shop->id,
+            'payment_method' => Order::PAYMENT_CREDIT,
+            'subtotal' => 66000,
+            'discount_total' => 6600,
+            'total_amount' => 59400,
+        ]);
+
+        OrderItem::create([
+            'order_id' => $order->id,
+            'product_id' => $product->id,
+            'product_name' => $product->name,
+            'unit_price' => 1100,
+            'discount_percentage' => 10,
+            'quantity' => 60,
+            'line_total' => 59400,
+        ]);
+
+        $inventory->acceptOrder($order);
+        $product->refresh();
+        $shop->refresh();
+
+        $this->assertEquals(20.0, (float) $product->stock_quantity);
+        $this->assertEquals(59400.0, (float) $shop->credit_balance);
+        $this->assertEquals(0.0, (float) StockBatch::where('grn_invoice_no', 'GRN-TEST-001')->first()->remaining_quantity);
+        $this->assertEquals(20.0, (float) StockBatch::where('grn_invoice_no', 'GRN-DIRECT-002')->first()->remaining_quantity);
+
+        // Ready -> Printable Invoice -> Dispatch OTP -> Confirm Delivery
+        $inventory->markReadyForDelivery($order);
+        $order->refresh();
+        $this->assertNotNull($order->invoice_number);
+
+        $this->actingAs($user)
+            ->get(route('distributor.orders.invoice', ['order' => $order->id]))
+            ->assertOk()
+            ->assertSee($order->invoice_number)
+            ->assertSee('Perera Mini Mart');
+
+        $otp = $inventory->dispatchOrder($order);
+        $inventory->confirmDelivery($order->fresh(), $otp);
+        $this->assertSame(Order::STATUS_DELIVERED, $order->fresh()->status);
+
+        // 5. Shop Payment Approved -> Reduces Credit Balance
+        $payment = ShopPayment::create([
+            'distributor_id' => $distributor->id,
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'amount' => 20000,
+            'payment_method' => 'bank_transfer',
+        ]);
+
+        $inventory->approveShopPayment($payment, $user);
+        $this->assertEquals(39400.0, (float) $shop->fresh()->credit_balance);
+
+        // 6. Supplier Return deducts 5 units from remaining Batch 2
+        $batch2 = StockBatch::where('grn_invoice_no', 'GRN-DIRECT-002')->firstOrFail();
+        $supReturn = SupplierReturn::create([
+            'distributor_id' => $distributor->id,
+            'supplier_id' => $supplier->id,
+            'grn_id' => $grn2->id,
+            'stock_batch_id' => $batch2->id,
+            'product_id' => $product->id,
+            'quantity' => 5,
+            'unit_cost' => 950,
+            'reason' => 'Damaged carton',
+        ]);
+        $inventory->applySupplierReturn($supReturn);
+        $this->assertEquals(15.0, (float) $product->fresh()->stock_quantity);
+
+        // 7. Shop Return (resellable) approved with restock -> Adds 2 units back & reduces credit
+        $shopReturn = ShopReturn::create([
+            'distributor_id' => $distributor->id,
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'product_id' => $product->id,
+            'quantity' => 2,
+            'unit_price' => 990,
+            'condition' => ShopReturn::CONDITION_RESELLABLE,
+            'reason' => 'Excess stock',
+        ]);
+        $inventory->approveShopReturn($shopReturn, true);
+        $this->assertEquals(17.0, (float) $product->fresh()->stock_quantity);
+        $this->assertEquals(37420.0, (float) $shop->fresh()->credit_balance);
+
+        // 8. CSV Reports Export works
+        $this->actingAs($user)
+            ->get(route('distributor.reports.export', ['type' => 'outstanding-credit']))
+            ->assertOk();
+    }
+}

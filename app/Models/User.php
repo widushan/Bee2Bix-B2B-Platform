@@ -18,6 +18,7 @@ class User extends Authenticatable implements FilamentUser
 
     public const ROLE_SUPER_ADMIN = 'super_admin';
     public const ROLE_DISTRIBUTOR = 'distributor';
+    public const ROLE_SALES_REP = 'sales_rep';
     public const ROLE_SHOP_OWNER = 'shop_owner';
 
     /**
@@ -61,8 +62,18 @@ class User extends Authenticatable implements FilamentUser
 
     public function canAccessPanel(Panel $panel): bool
     {
+        if (! $this->is_active) {
+            return false;
+        }
+
         if ($panel->getId() === 'admin') {
-            return $this->role === self::ROLE_SUPER_ADMIN && $this->is_active;
+            return $this->role === self::ROLE_SUPER_ADMIN;
+        }
+
+        if ($panel->getId() === 'distributor') {
+            return $this->role === self::ROLE_DISTRIBUTOR
+                && $this->distributor !== null
+                && $this->distributor->status === Distributor::STATUS_ACTIVE;
         }
 
         return false;
