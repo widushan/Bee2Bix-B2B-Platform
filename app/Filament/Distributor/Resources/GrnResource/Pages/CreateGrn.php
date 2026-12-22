@@ -93,6 +93,8 @@ class CreateGrn extends CreateRecord
                 'unit_price' => (float) ($row['unit_price'] ?? 0),
                 'quantity' => (float) ($row['quantity'] ?? 1),
                 'total_price' => (float) ($row['total_price'] ?? 0),
+                'selling_pack_price' => (float) ($row['selling_pack_price'] ?? 0),
+                'selling_unit_price' => (float) ($row['selling_unit_price'] ?? 0),
                 'expiry_date' => $row['expiry_date'] ?? null,
             ]);
         }
@@ -100,8 +102,8 @@ class CreateGrn extends CreateRecord
         app(InventoryService::class)->finalizeGrn($grn);
 
         Notification::make()
-            ->title('GRN Recorded & Stock Updated')
-            ->body("GRN {$grn->grn_invoice_no} created batch stock entries and updated product quantities.")
+            ->title('GRN Recorded, Stock & Product Prices Updated')
+            ->body("GRN {$grn->grn_invoice_no} saved. Batch stock and wholesale selling prices updated.")
             ->success()
             ->send();
     }

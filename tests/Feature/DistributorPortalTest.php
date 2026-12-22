@@ -410,4 +410,98 @@ class DistributorPortalTest extends TestCase
         $this->assertEquals(4800.0, (float) $batch->pack_cost);
         $this->assertEquals(200.0, (float) $batch->unit_cost);
     }
+
+    public function test_grn_selling_prices_sync_for_both_pack_and_unit_packaging_to_products(): void
+    {
+        [$user, $distributor] = $this->createDistributorAccount('pricing@test.lk', 'Pricing Wholesale');
+
+        $supplier = Supplier::create([
+            'distributor_id' => $distributor->id,
+            'name' => 'Vendor Ltd',
+            'phone' => '+94 11 444 5555',
+        ]);
+
+        $product = Product::create([
+            'distributor_id' => $distributor->id,
+            'product_code' => 'EGB-500',
+            'name' => 'Ginger Beer 500ml',
+            'wholesale_price' => 0,
+        ]);
+
+        // 1. GRN in Cases: 10 Cases x 24 items, Buying LKR 4,800/Case, Selling LKR 5,400/Case (LKR 225/unit)
+        $caseGrn = Grn::create([
+            'distributor_id' => $distributor->id,
+            'supplier_id' => $supplier->id,
+            'grn_invoice_no' => 'GRN-CASE-SELL-001',
+            'type' => Grn::TYPE_DIRECT,
+            'received_date' => now()->toDateString(),
+        ]);
+
+        $caseItem = GrnItem::create([
+            'grn_id' => $caseGrn->id,
+            'product_id' => $product->id,
+            'product_code' => 'EGB-500',
+            'product_name' => 'Ginger Beer 500ml',
+            'packaging_type' => 'case',
+            'pack_quantity' => 10,
+            'items_per_pack' => 24,
+            'pack_price' => 4800,
+            'unit_price' => 200,
+            'quantity' => 240,
+            'total_price' => 48000,
+            'selling_pack_price' => 5400,
+            'selling_unit_price' => 0, // Auto-calculated by InventoryService
+        ]);
+
+        $inventory = app(InventoryService::class);
+        $inventory->finalizeGrn($caseGrn);
+
+        $product->refresh();
+        $batch = StockBatch::where('grn_item_id', $caseItem->id)->firstOrFail();
+
+        $this->assertEquals(225.0, (float) $product->wholesale_price);
+        $this->assertSame('case', $product->selling_packaging_type);
+        $this->assertEquals(24.0, (float) $product->items_per_pack);
+        $this->assertEquals(5400.0, (float) $product->pack_selling_price);
+        $this->assertEquals(5400.0, (float) $batch->selling_pack_price);
+        $this->assertEquals(225.0, (float) $batch->selling_unit_price);
+
+        // Products table renders updated pack & unit selling prices
+        $this->actingAs($user)
+            ->get('/distributor/products')
+            ->assertOk()
+            ->assertSee('LKR 5,400.00 / Case (24)')
+            ->assertSee('LKR 225.00 / unit');
+
+        // 2. GRN in single Units updates selling price per unit cleanly
+        $unitGrn = Grn::create([
+            'distributor_id' => $distributor->id,
+            'supplier_id' => $supplier->id,
+            'grn_invoice_no' => 'GRN-UNIT-SELL-002',
+            'type' => Grn::TYPE_DIRECT,
+            'received_date' => now()->toDateString(),
+        ]);
+
+        GrnItem::create([
+            'grn_id' => $unitGrn->id,
+            'product_id' => $product->id,
+            'product_code' => 'EGB-500',
+            'product_name' => 'Ginger Beer 500ml',
+            'packaging_type' => 'unit',
+            'pack_quantity' => 20,
+            'items_per_pack' => 1,
+            'pack_price' => 190,
+            'unit_price' => 190,
+            'quantity' => 20,
+            'total_price' => 3800,
+            'selling_pack_price' => 0,
+            'selling_unit_price' => 235,
+        ]);
+
+        $inventory->finalizeGrn($unitGrn);
+
+        $this->assertEquals(235.0, (float) $product->fresh()->wholesale_price);
+        $this->assertSame('unit', $product->fresh()->selling_packaging_type);
+        $this->assertEquals(235.0, (float) $product->fresh()->pack_selling_price);
+    }
 }

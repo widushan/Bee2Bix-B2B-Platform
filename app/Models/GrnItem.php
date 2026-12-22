@@ -23,6 +23,8 @@ class GrnItem extends Model
         'unit_price',
         'quantity',
         'total_price',
+        'selling_pack_price',
+        'selling_unit_price',
         'expiry_date',
     ];
 
@@ -35,6 +37,8 @@ class GrnItem extends Model
             'unit_price' => 'decimal:2',
             'quantity' => 'decimal:2',
             'total_price' => 'decimal:2',
+            'selling_pack_price' => 'decimal:2',
+            'selling_unit_price' => 'decimal:2',
             'expiry_date' => 'date',
         ];
     }

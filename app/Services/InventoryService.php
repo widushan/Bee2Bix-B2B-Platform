@@ -55,6 +55,19 @@ class InventoryService
                     ? round($packPrice * $packQty, 2)
                     : round($unitPrice * $totalItems, 2);
 
+                $sellingUnitPrice = (float) ($item->selling_unit_price ?? 0);
+                $sellingPackPrice = (float) ($item->selling_pack_price ?? 0);
+
+                if ($packagingType === 'unit') {
+                    $sellingPackPrice = $sellingUnitPrice;
+                } else {
+                    if ($sellingPackPrice > 0 && $sellingUnitPrice <= 0) {
+                        $sellingUnitPrice = round($sellingPackPrice / $itemsPerPack, 2);
+                    } elseif ($sellingUnitPrice > 0 && $sellingPackPrice <= 0) {
+                        $sellingPackPrice = round($sellingUnitPrice * $itemsPerPack, 2);
+                    }
+                }
+
                 $item->update([
                     'packaging_type' => $packagingType,
                     'pack_quantity' => $packQty,
@@ -63,6 +76,8 @@ class InventoryService
                     'unit_price' => $unitPrice,
                     'quantity' => $totalItems,
                     'total_price' => $lineTotal,
+                    'selling_pack_price' => $sellingPackPrice,
+                    'selling_unit_price' => $sellingUnitPrice,
                 ]);
 
                 $grandTotal += $lineTotal;
@@ -80,16 +95,29 @@ class InventoryService
                     'grn_invoice_no' => $grn->grn_invoice_no,
                     'received_date' => $grn->received_date ?? now()->toDateString(),
                     'expiry_date' => $item->expiry_date,
-                    'packaging_type' => $item->packaging_type ?: 'unit',
+                    'packaging_type' => $packagingType,
                     'pack_quantity' => $packQty,
                     'items_per_pack' => $itemsPerPack,
                     'pack_cost' => $packPrice,
                     'unit_cost' => $unitPrice,
+                    'selling_pack_price' => $sellingPackPrice,
+                    'selling_unit_price' => $sellingUnitPrice,
                     'received_quantity' => $totalItems,
                     'remaining_quantity' => $totalItems,
                 ]);
 
-                $item->product?->syncStockFromBatches();
+                if ($item->product) {
+                    if ($sellingUnitPrice > 0 || $sellingPackPrice > 0) {
+                        $item->product->update([
+                            'wholesale_price' => $sellingUnitPrice,
+                            'selling_packaging_type' => $packagingType,
+                            'items_per_pack' => $itemsPerPack,
+                            'pack_selling_price' => $sellingPackPrice,
+                        ]);
+                    }
+
+                    $item->product->syncStockFromBatches();
+                }
             }
 
             $grn->update(['total_amount' => round($grandTotal, 2)]);

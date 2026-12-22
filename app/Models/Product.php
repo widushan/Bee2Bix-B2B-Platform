@@ -23,6 +23,9 @@ class Product extends Model
         'images',
         'description',
         'wholesale_price',
+        'selling_packaging_type',
+        'items_per_pack',
+        'pack_selling_price',
         'discount_percentage',
         'stock_quantity',
         'reorder_level',
@@ -34,6 +37,8 @@ class Product extends Model
         return [
             'images' => 'array',
             'wholesale_price' => 'decimal:2',
+            'items_per_pack' => 'decimal:2',
+            'pack_selling_price' => 'decimal:2',
             'discount_percentage' => 'decimal:2',
             'stock_quantity' => 'decimal:2',
             'reorder_level' => 'decimal:2',

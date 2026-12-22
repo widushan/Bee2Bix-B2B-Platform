@@ -45,7 +45,7 @@ class StockBatchesRelationManager extends RelationManager
                     ->sortable(),
 
                 Tables\Columns\TextColumn::make('unit_cost')
-                    ->label('Unit Cost')
+                    ->label('Buying Cost')
                     ->money('LKR')
                     ->description(function (StockBatch $record): ?string {
                         if (($record->packaging_type ?? 'unit') === 'unit' || (float) $record->pack_cost <= 0) {
@@ -56,6 +56,23 @@ class StockBatchesRelationManager extends RelationManager
                         return 'LKR ' . number_format((float) $record->pack_cost, 2) . " / {$label}";
                     })
                     ->sortable(),
+
+                Tables\Columns\TextColumn::make('selling_unit_price')
+                    ->label('Selling Price')
+                    ->state(function (StockBatch $record): string {
+                        if (($record->packaging_type ?? 'unit') !== 'unit' && (float) $record->selling_pack_price > 0) {
+                            $label = Bee2BixConstants::PACKAGING_TYPES[$record->packaging_type] ?? ucfirst((string) $record->packaging_type);
+
+                            return 'LKR ' . number_format((float) $record->selling_pack_price, 2) . " / {$label}";
+                        }
+
+                        return (float) $record->selling_unit_price > 0
+                            ? 'LKR ' . number_format((float) $record->selling_unit_price, 2) . ' / Unit'
+                            : '—';
+                    })
+                    ->description(fn (StockBatch $record): ?string => (($record->packaging_type ?? 'unit') !== 'unit' && (float) $record->selling_unit_price > 0)
+                        ? 'LKR ' . number_format((float) $record->selling_unit_price, 2) . ' / unit'
+                        : null),
 
                 Tables\Columns\TextColumn::make('received_quantity')
                     ->label('Received Qty')

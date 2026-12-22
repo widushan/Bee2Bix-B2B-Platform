@@ -90,7 +90,7 @@ class DirectGrn extends Page implements HasSchemas
                     ]),
 
                 Section::make('Received Products & Pricing')
-                    ->description('Load product by Barcode or Product Code. Choose Unit, Case, Box, Card, etc., enter items per pack and Price per Pack OR Price per Single Item — total stock units and per-item cost calculate automatically.')
+                    ->description('Load product by Barcode or Product Code. Enter Buying Cost AND Distributor Selling Price (per Unit or per Case/Box/Bundle/Card). Stock and Product catalog selling prices update automatically on save.')
                     ->columnSpanFull()
                     ->schema([
                         GrnResource::makeItemsRepeater(defaultItems: 1),
@@ -135,6 +135,8 @@ class DirectGrn extends Page implements HasSchemas
                     'unit_price' => (float) ($row['unit_price'] ?? 0),
                     'quantity' => (float) ($row['quantity'] ?? 1),
                     'total_price' => (float) ($row['total_price'] ?? 0),
+                    'selling_pack_price' => (float) ($row['selling_pack_price'] ?? 0),
+                    'selling_unit_price' => (float) ($row['selling_unit_price'] ?? 0),
                     'expiry_date' => $row['expiry_date'] ?? null,
                 ]);
             }
@@ -145,8 +147,8 @@ class DirectGrn extends Page implements HasSchemas
         app(InventoryService::class)->finalizeGrn($grn);
 
         Notification::make()
-            ->title('Direct GRN Recorded & Stock Updated')
-            ->body("Direct GRN {$grn->grn_invoice_no} saved and batch stock updated.")
+            ->title('Direct GRN Recorded, Stock & Product Prices Updated')
+            ->body("Direct GRN {$grn->grn_invoice_no} saved. Batch stock and wholesale selling prices updated.")
             ->success()
             ->send();
 

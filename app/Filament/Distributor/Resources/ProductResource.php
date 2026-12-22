@@ -7,6 +7,7 @@ use App\Models\Brand;
 use App\Models\Measurement;
 use App\Models\Product;
 use App\Models\ProductCategory;
+use App\Support\Bee2BixConstants;
 use App\Support\DistributorContext;
 use BackedEnum;
 use Filament\Actions\BulkActionGroup;
@@ -21,6 +22,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Filters\SelectFilter;
@@ -187,15 +189,74 @@ class ProductResource extends DistributorResourceBase
                     ]),
 
                 Section::make('Wholesale Pricing & Inventory Settings')
+                    ->description('Set how you sell this product (per Unit or per Case/Box/Bundle/Card). Also auto-updated whenever a GRN sets selling prices.')
                     ->columns(3)
                     ->schema([
-                        TextInput::make('wholesale_price')
-                            ->label('Wholesale Price (LKR)')
+                        Select::make('selling_packaging_type')
+                            ->label('Selling Packaging')
+                            ->options(Bee2BixConstants::PACKAGING_TYPES)
+                            ->default('unit')
+                            ->required()
+                            ->live()
+                            ->afterStateUpdated(function (?string $state, Get $get, Set $set): void {
+                                $itemsPerPack = match ($state) {
+                                    'unit' => 1,
+                                    'dozen' => 12,
+                                    default => max(1, (float) ($get('items_per_pack') ?? 1)),
+                                };
+                                $set('items_per_pack', $itemsPerPack);
+
+                                $unitPrice = (float) ($get('wholesale_price') ?? 0);
+                                $set('pack_selling_price', round($unitPrice * $itemsPerPack, 2));
+                            }),
+
+                        TextInput::make('items_per_pack')
+                            ->label(fn (Get $get): string => ($get('selling_packaging_type') ?? 'unit') === 'unit'
+                                ? 'Items / Unit'
+                                : 'Items per ' . (Bee2BixConstants::PACKAGING_TYPES[$get('selling_packaging_type')] ?? 'Pack'))
+                            ->numeric()
+                            ->minValue(1)
+                            ->default(1)
+                            ->required()
+                            ->readOnly(fn (Get $get): bool => ($get('selling_packaging_type') ?? 'unit') === 'unit')
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                                $itemsPerPack = max(1, (float) $state);
+                                $packPrice = (float) ($get('pack_selling_price') ?? 0);
+                                $unitPrice = (float) ($get('wholesale_price') ?? 0);
+
+                                if ($packPrice > 0) {
+                                    $set('wholesale_price', round($packPrice / $itemsPerPack, 2));
+                                } elseif ($unitPrice > 0) {
+                                    $set('pack_selling_price', round($unitPrice * $itemsPerPack, 2));
+                                }
+                            }),
+
+                        TextInput::make('pack_selling_price')
+                            ->label(fn (Get $get): string => 'Selling Price / ' . (Bee2BixConstants::PACKAGING_TYPES[$get('selling_packaging_type')] ?? 'Pack') . ' (LKR)')
                             ->numeric()
                             ->prefix('LKR')
                             ->minValue(0)
                             ->default(0)
-                            ->required(),
+                            ->visible(fn (Get $get): bool => ($get('selling_packaging_type') ?? 'unit') !== 'unit')
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                                $itemsPerPack = max(1, (float) ($get('items_per_pack') ?? 1));
+                                $set('wholesale_price', round((float) $state / $itemsPerPack, 2));
+                            }),
+
+                        TextInput::make('wholesale_price')
+                            ->label('Selling Price / Single Unit (LKR)')
+                            ->numeric()
+                            ->prefix('LKR')
+                            ->minValue(0)
+                            ->default(0)
+                            ->required()
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                                $itemsPerPack = max(1, (float) ($get('items_per_pack') ?? 1));
+                                $set('pack_selling_price', round((float) $state * $itemsPerPack, 2));
+                            }),
 
                         TextInput::make('discount_percentage')
                             ->label('Special Discount (%)')
@@ -287,10 +348,28 @@ class ProductResource extends DistributorResourceBase
 
                 Tables\Columns\TextColumn::make('wholesale_price')
                     ->label('Wholesale Price')
-                    ->money('LKR')
-                    ->description(fn (Product $record): ?string => (float) $record->discount_percentage > 0
-                        ? "Discount: {$record->discount_percentage}%"
-                        : null)
+                    ->state(function (Product $record): string {
+                        if (($record->selling_packaging_type ?? 'unit') !== 'unit' && (float) $record->pack_selling_price > 0) {
+                            $label = Bee2BixConstants::PACKAGING_TYPES[$record->selling_packaging_type] ?? ucfirst((string) $record->selling_packaging_type);
+                            $items = rtrim(rtrim(number_format((float) ($record->items_per_pack ?: 1), 2, '.', ''), '0'), '.');
+
+                            return 'LKR ' . number_format((float) $record->pack_selling_price, 2) . " / {$label} ({$items})";
+                        }
+
+                        return 'LKR ' . number_format((float) $record->wholesale_price, 2) . ' / Unit';
+                    })
+                    ->description(function (Product $record): ?string {
+                        $parts = [];
+                        if (($record->selling_packaging_type ?? 'unit') !== 'unit' && (float) $record->wholesale_price > 0) {
+                            $parts[] = 'LKR ' . number_format((float) $record->wholesale_price, 2) . ' / unit';
+                        }
+                        if ((float) $record->discount_percentage > 0) {
+                            $parts[] = 'Disc: ' . rtrim(rtrim(number_format((float) $record->discount_percentage, 2, '.', ''), '0'), '.') . '%';
+                        }
+
+                        return count($parts) > 0 ? implode(' • ', $parts) : null;
+                    })
+                    ->weight('bold')
                     ->sortable(),
 
                 Tables\Columns\TextColumn::make('stock_quantity')

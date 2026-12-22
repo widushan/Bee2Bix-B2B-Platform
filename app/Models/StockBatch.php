@@ -24,6 +24,8 @@ class StockBatch extends Model
         'items_per_pack',
         'pack_cost',
         'unit_cost',
+        'selling_pack_price',
+        'selling_unit_price',
         'received_quantity',
         'remaining_quantity',
     ];
@@ -37,6 +39,8 @@ class StockBatch extends Model
             'items_per_pack' => 'decimal:2',
             'pack_cost' => 'decimal:2',
             'unit_cost' => 'decimal:2',
+            'selling_pack_price' => 'decimal:2',
+            'selling_unit_price' => 'decimal:2',
             'received_quantity' => 'decimal:2',
             'remaining_quantity' => 'decimal:2',
         ];

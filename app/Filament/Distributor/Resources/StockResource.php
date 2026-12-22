@@ -5,6 +5,7 @@ namespace App\Filament\Distributor\Resources;
 use App\Filament\Distributor\Resources\StockResource\Pages;
 use App\Filament\Distributor\Resources\StockResource\RelationManagers\StockBatchesRelationManager;
 use App\Models\Product;
+use App\Support\Bee2BixConstants;
 use BackedEnum;
 use Filament\Actions\ViewAction;
 use Filament\Infolists\Components\TextEntry;
@@ -113,7 +114,18 @@ class StockResource extends DistributorResourceBase
 
                 Tables\Columns\TextColumn::make('wholesale_price')
                     ->label('Wholesale Price')
-                    ->money('LKR')
+                    ->state(function (Product $record): string {
+                        if (($record->selling_packaging_type ?? 'unit') !== 'unit' && (float) $record->pack_selling_price > 0) {
+                            $label = Bee2BixConstants::PACKAGING_TYPES[$record->selling_packaging_type] ?? ucfirst((string) $record->selling_packaging_type);
+
+                            return 'LKR ' . number_format((float) $record->pack_selling_price, 2) . " / {$label}";
+                        }
+
+                        return 'LKR ' . number_format((float) $record->wholesale_price, 2) . ' / Unit';
+                    })
+                    ->description(fn (Product $record): ?string => (($record->selling_packaging_type ?? 'unit') !== 'unit' && (float) $record->wholesale_price > 0)
+                        ? 'LKR ' . number_format((float) $record->wholesale_price, 2) . ' / unit'
+                        : null)
                     ->sortable(),
             ])
             ->recordActions([

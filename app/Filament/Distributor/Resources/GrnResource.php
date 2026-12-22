@@ -129,7 +129,7 @@ class GrnResource extends DistributorResourceBase
                     ]),
 
                 Section::make('Received Products & Pricing')
-                    ->description('Load product by Barcode or Product Code. Choose Unit, Case, Box, Card, etc., enter items per pack and Price per Pack OR Price per Single Item — total stock units and per-item cost calculate automatically.')
+                    ->description('Load product by Barcode or Product Code. Enter Buying Cost AND Distributor Selling Price (per Unit or per Case/Box/Bundle/Card). Stock and Product catalog selling prices update automatically on save.')
                     ->columnSpanFull()
                     ->schema([
                         self::makeItemsRepeater(
@@ -197,7 +197,7 @@ class GrnResource extends DistributorResourceBase
                     ->columnSpan(3),
 
                 Select::make('packaging_type')
-                    ->label('Received Packaging')
+                    ->label('Order Unit / Packaging')
                     ->options(Bee2BixConstants::PACKAGING_TYPES)
                     ->default('unit')
                     ->required()
@@ -209,7 +209,7 @@ class GrnResource extends DistributorResourceBase
                             default => max(1, (float) ($get('items_per_pack') ?? 1)),
                         };
                         $set('items_per_pack', $itemsPerPack);
-                        self::recalculateGrnRow($get, $set, itemsPerPackOverride: $itemsPerPack);
+                        self::recalculateGrnRow($get, $set, itemsPerPackOverride: $itemsPerPack, packagingOverride: $state ?? 'unit');
                     })
                     ->columnSpan(3),
 
@@ -255,8 +255,8 @@ class GrnResource extends DistributorResourceBase
 
                 TextInput::make('pack_price')
                     ->label(fn (Get $get): string => match ($get('packaging_type')) {
-                        'unit', null => 'Price Per Unit (LKR)',
-                        default => 'Price Per ' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Pack') . ' (LKR)',
+                        'unit', null => 'Buying Cost / Unit (LKR)',
+                        default => 'Buying Cost / ' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Pack') . ' (LKR)',
                     })
                     ->numeric()
                     ->prefix('LKR')
@@ -275,7 +275,7 @@ class GrnResource extends DistributorResourceBase
                     ->columnSpan(4),
 
                 TextInput::make('unit_price')
-                    ->label('Price Per Single Item (LKR)')
+                    ->label('Buying Cost / Single Item (LKR)')
                     ->numeric()
                     ->prefix('LKR')
                     ->minValue(0)
@@ -295,12 +295,44 @@ class GrnResource extends DistributorResourceBase
                     ->columnSpan(4),
 
                 TextInput::make('total_price')
-                    ->label('Total Price (LKR)')
+                    ->label('Total Buying Price (LKR)')
                     ->numeric()
                     ->prefix('LKR')
                     ->readOnly()
                     ->default(0)
                     ->columnSpan(4),
+
+                TextInput::make('selling_pack_price')
+                    ->label(fn (Get $get): string => 'Selling Price / ' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Pack') . ' (LKR)')
+                    ->numeric()
+                    ->prefix('LKR')
+                    ->minValue(0)
+                    ->default(0)
+                    ->visible(fn (Get $get): bool => ($get('packaging_type') ?? 'unit') !== 'unit')
+                    ->helperText('Wholesale selling price per pack/case/box — auto-updates Products.')
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                        $itemsPerPack = max(1, (float) ($get('items_per_pack') ?? 1));
+                        $set('selling_unit_price', round((float) $state / $itemsPerPack, 2));
+                    })
+                    ->columnSpan(6),
+
+                TextInput::make('selling_unit_price')
+                    ->label(fn (Get $get): string => ($get('packaging_type') ?? 'unit') === 'unit'
+                        ? 'Selling Price / Unit (LKR)'
+                        : 'Selling Price / Single Item (LKR)')
+                    ->numeric()
+                    ->prefix('LKR')
+                    ->minValue(0)
+                    ->default(0)
+                    ->required()
+                    ->helperText('Updates the Product catalog wholesale selling price automatically.')
+                    ->live(onBlur: true)
+                    ->afterStateUpdated(function ($state, Get $get, Set $set): void {
+                        $itemsPerPack = max(1, (float) ($get('items_per_pack') ?? 1));
+                        $set('selling_pack_price', round((float) $state * $itemsPerPack, 2));
+                    })
+                    ->columnSpan(fn (Get $get): int => ($get('packaging_type') ?? 'unit') === 'unit' ? 12 : 6),
             ]);
     }
 
@@ -326,6 +358,12 @@ class GrnResource extends DistributorResourceBase
             }
 
             $totalItems = round($packQty * $itemsPerPack, 2);
+            $existingUnitSell = (float) ($item->product?->wholesale_price ?? 0);
+            $existingPackSell = $packagingType === 'unit'
+                ? $existingUnitSell
+                : ((float) ($item->product?->pack_selling_price ?? 0) > 0
+                    ? (float) $item->product->pack_selling_price
+                    : round($existingUnitSell * $itemsPerPack, 2));
 
             $mapped[(string) Str::uuid()] = [
                 'product_id' => $item->product_id,
@@ -341,6 +379,8 @@ class GrnResource extends DistributorResourceBase
                 'pack_price' => 0,
                 'unit_price' => 0,
                 'total_price' => 0,
+                'selling_pack_price' => $existingPackSell,
+                'selling_unit_price' => $existingUnitSell,
                 'expiry_date' => null,
             ];
         }
@@ -353,7 +393,9 @@ class GrnResource extends DistributorResourceBase
         Set $set,
         ?float $packQtyOverride = null,
         ?float $itemsPerPackOverride = null,
+        ?string $packagingOverride = null,
     ): void {
+        $packaging = $packagingOverride ?? (string) ($get('packaging_type') ?? 'unit');
         $packQty = $packQtyOverride ?? (float) ($get('pack_quantity') ?? 1);
         $itemsPerPack = $itemsPerPackOverride ?? max(1, (float) ($get('items_per_pack') ?? 1));
         $totalItems = round($packQty * $itemsPerPack, 2);
@@ -372,6 +414,17 @@ class GrnResource extends DistributorResourceBase
             $set('total_price', round($unitPrice * $totalItems, 2));
         } else {
             $set('total_price', 0);
+        }
+
+        $sellPack = (float) ($get('selling_pack_price') ?? 0);
+        $sellUnit = (float) ($get('selling_unit_price') ?? 0);
+
+        if ($packaging === 'unit') {
+            $set('selling_pack_price', $sellUnit);
+        } elseif ($sellPack > 0) {
+            $set('selling_unit_price', round($sellPack / $itemsPerPack, 2));
+        } elseif ($sellUnit > 0) {
+            $set('selling_pack_price', round($sellUnit * $itemsPerPack, 2));
         }
     }
 
@@ -406,7 +459,7 @@ class GrnResource extends DistributorResourceBase
                     ->schema([
                         RepeatableEntry::make('items')
                             ->hiddenLabel()
-                            ->columns(6)
+                            ->columns(7)
                             ->schema([
                                 TextEntry::make('product_name')->label('Product Name')->weight('bold')->columnSpan(2),
                                 TextEntry::make('packaging_type')
@@ -427,7 +480,20 @@ class GrnResource extends DistributorResourceBase
                                     ->color('success')
                                     ->formatStateUsing(fn ($state): string => self::formatQty($state)),
                                 TextEntry::make('unit_price')->label('Item Cost')->money('LKR'),
-                                TextEntry::make('total_price')->label('Total Price')->money('LKR')->weight('bold'),
+                                TextEntry::make('selling_unit_price')
+                                    ->label('Selling Price')
+                                    ->formatStateUsing(function ($state, $record): string {
+                                        if (($record->packaging_type ?? 'unit') !== 'unit' && (float) $record->selling_pack_price > 0) {
+                                            $label = Bee2BixConstants::PACKAGING_TYPES[$record->packaging_type] ?? ucfirst((string) $record->packaging_type);
+
+                                            return 'LKR ' . number_format((float) $record->selling_pack_price, 2) . " / {$label} (LKR " . number_format((float) $state, 2) . '/ea)';
+                                        }
+
+                                        return (float) $state > 0
+                                            ? 'LKR ' . number_format((float) $state, 2) . ' / Unit'
+                                            : '—';
+                                    }),
+                                TextEntry::make('total_price')->label('Total Cost')->money('LKR')->weight('bold'),
                             ]),
                     ]),
             ]);

@@ -64,5 +64,12 @@ final class ProductLookupHelper
         $set('product_name', $product->name);
         $set('product_size', $product->product_size);
         $set('measurement_label', $product->measurement?->symbol ?? '');
+
+        if ((float) $product->wholesale_price > 0) {
+            $set('selling_unit_price', (float) $product->wholesale_price);
+        }
+        if ((float) $product->pack_selling_price > 0) {
+            $set('selling_pack_price', (float) $product->pack_selling_price);
+        }
     }
 }
