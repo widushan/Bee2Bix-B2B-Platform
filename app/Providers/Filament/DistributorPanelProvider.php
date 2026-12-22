@@ -32,9 +32,9 @@ class DistributorPanelProvider extends PanelProvider
         return $panel
             ->id('distributor')
             ->path('distributor')
-            ->brandName(fn (): string => DistributorContext::current()?->business_name ?? 'Bee2Bix Distributor')
-            ->brandLogo(fn () => view('filament.distributor.brand'))
-            ->brandLogoHeight('2.4rem')
+            ->brandName('Bee2Bix')
+            ->brandLogo(asset('images/bee2bix-logo.png'))
+            ->brandLogoHeight('2.5rem')
             ->favicon(asset('favicon.ico'))
             ->font('Lexend')
             ->defaultThemeMode(ThemeMode::Light)
@@ -60,6 +60,10 @@ class DistributorPanelProvider extends PanelProvider
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
                 fn () => view('filament.bee2bix-styles'),
+            )
+            ->renderHook(
+                PanelsRenderHook::TOPBAR_START,
+                fn () => view('filament.distributor.topbar-center'),
             )
             ->discoverResources(in: app_path('Filament/Distributor/Resources'), for: 'App\\Filament\\Distributor\\Resources')
             ->discoverPages(in: app_path('Filament/Distributor/Pages'), for: 'App\\Filament\\Distributor\\Pages')
