@@ -15,8 +15,11 @@ import {
     Store,
 } from 'lucide-react';
 import axios from 'axios';
+import { ShopPortal } from './shop/ShopPortal';
+import type { ShopAuthUser } from './shop/types';
 
 interface AuthUserPayload {
+    id?: number;
     name: string;
     email: string;
     role: 'super_admin' | 'distributor' | 'shop_owner';
@@ -24,6 +27,11 @@ interface AuthUserPayload {
     distributorCode?: string | null;
     subscriptionPlan?: string | null;
     industry?: string | null;
+    shopName?: string | null;
+    shopLogo?: string | null;
+    ownerName?: string | null;
+    contactNo?: string | null;
+    location?: string | null;
 }
 
 interface Bee2BixBootPayload {
@@ -432,7 +440,12 @@ function App() {
     }
 
     if (boot?.pageMode === 'shop' && boot.authUser) {
-        return <RoleStarterDashboard mode="shop" user={boot.authUser} />;
+        return (
+            <ShopPortal
+                user={boot.authUser as ShopAuthUser}
+                csrfToken={csrfToken}
+            />
+        );
     }
 
     return <UnifiedLoginPage />;

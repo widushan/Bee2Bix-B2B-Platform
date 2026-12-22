@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\DistributorExportController;
+use App\Http\Controllers\ShopPortalController;
 use App\Http\Controllers\WebAuthController;
 use Illuminate\Support\Facades\Route;
 
@@ -9,9 +10,23 @@ Route::post('/login', [WebAuthController::class, 'login'])->name('login.attempt'
 Route::post('/logout', [WebAuthController::class, 'logout'])->middleware('auth')->name('logout');
 
 Route::middleware('auth')->group(function (): void {
-    Route::get('/shop', [WebAuthController::class, 'shopDashboard'])
-        ->name('shop.dashboard');
+    // Shop Owner Portal & API
+    Route::get('/shop', [WebAuthController::class, 'shopDashboard'])->name('shop.dashboard');
+    Route::get('/shop/orders/{order}/invoice', [ShopPortalController::class, 'invoice'])->name('shop.orders.invoice');
 
+    Route::prefix('/shop/api')->group(function (): void {
+        Route::get('/overview', [ShopPortalController::class, 'overview'])->name('shop.api.overview');
+        Route::get('/distributors/{distributor}/catalog', [ShopPortalController::class, 'catalog'])->name('shop.api.catalog');
+        Route::get('/orders', [ShopPortalController::class, 'orders'])->name('shop.api.orders.index');
+        Route::post('/orders', [ShopPortalController::class, 'placeOrder'])->name('shop.api.orders.store');
+        Route::post('/orders/{order}/confirm-received', [ShopPortalController::class, 'confirmReceived'])->name('shop.api.orders.confirm');
+        Route::get('/payments', [ShopPortalController::class, 'payments'])->name('shop.api.payments.index');
+        Route::post('/payments', [ShopPortalController::class, 'submitPayment'])->name('shop.api.payments.store');
+        Route::get('/returns', [ShopPortalController::class, 'returns'])->name('shop.api.returns.index');
+        Route::post('/returns', [ShopPortalController::class, 'submitReturn'])->name('shop.api.returns.store');
+    });
+
+    // Distributor Exports & Invoices
     Route::get('/distributor/orders/{order}/invoice', [DistributorExportController::class, 'invoice'])
         ->name('distributor.orders.invoice');
 

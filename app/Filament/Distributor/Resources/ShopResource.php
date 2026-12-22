@@ -101,8 +101,10 @@ class ShopResource extends DistributorResourceBase
                             ->password()
                             ->revealable()
                             ->autocomplete('new-password')
-                            ->required(fn (string $operation): bool => $operation === 'create')
                             ->minLength(8)
+                            ->helperText(fn (string $operation): string => $operation === 'create'
+                                ? 'Required for new shop accounts. Leave blank if this shop email already has a Bee2Bix account.'
+                                : 'Leave blank to keep the current password.')
                             ->placeholder(fn (string $operation): string => $operation === 'create' ? 'Create password for shop login' : 'Leave blank to keep current password'),
                     ]),
 

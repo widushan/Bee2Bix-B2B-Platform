@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\Distributor;
+use App\Models\Shop;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class WebAuthController extends Controller
@@ -131,12 +133,28 @@ class WebAuthController extends Controller
             return redirect()->to($user->dashboardPath());
         }
 
+        $primaryShop = Shop::where('user_id', $user->id)
+            ->orWhere('email', $user->email)
+            ->orderByRaw("CASE WHEN status = 'approved' THEN 0 ELSE 1 END")
+            ->first();
+
+        $shopLogoUrl = null;
+        if ($primaryShop && filled($primaryShop->shop_logo) && Storage::disk('public')->exists($primaryShop->shop_logo)) {
+            $shopLogoUrl = Storage::disk('public')->url($primaryShop->shop_logo);
+        }
+
         return view('welcome', [
             'pageMode' => 'shop',
             'authUser' => [
+                'id' => $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
                 'role' => $user->role,
+                'shopName' => $primaryShop?->shop_name ?? $user->name,
+                'shopLogo' => $shopLogoUrl,
+                'ownerName' => $primaryShop?->owner_name ?? $user->name,
+                'contactNo' => $primaryShop?->contact_no ?? $user->phone,
+                'location' => $primaryShop?->location,
             ],
         ]);
     }

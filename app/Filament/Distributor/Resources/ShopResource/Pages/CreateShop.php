@@ -18,15 +18,23 @@ class CreateShop extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        $this->plainPassword = (string) ($data['password'] ?? '');
+        $this->plainPassword = trim((string) ($data['password'] ?? ''));
         unset($data['password']);
 
         $email = strtolower(trim((string) $data['email']));
         $data['email'] = $email;
 
-        if (User::where('email', $email)->exists()) {
+        $existingUser = User::where('email', $email)->first();
+
+        if ($existingUser && $existingUser->role !== User::ROLE_SHOP_OWNER) {
             throw ValidationException::withMessages([
-                'data.email' => 'This email address is already registered to another user.',
+                'data.email' => 'This email address is already registered to a non-shop user account.',
+            ]);
+        }
+
+        if (! $existingUser && $this->plainPassword === '') {
+            throw ValidationException::withMessages([
+                'data.password' => 'A password is required when creating a new shop owner account.',
             ]);
         }
 
@@ -36,15 +44,21 @@ class CreateShop extends CreateRecord
     protected function handleRecordCreation(array $data): Shop
     {
         return DB::transaction(function () use ($data): Shop {
-            $user = User::create([
-                'name' => $data['owner_name'],
-                'email' => $data['email'],
-                'password' => Hash::make($this->plainPassword),
-                'role' => User::ROLE_SHOP_OWNER,
-                'phone' => $data['contact_no'] ?? null,
-                'is_active' => ($data['status'] ?? Shop::STATUS_APPROVED) === Shop::STATUS_APPROVED,
-                'email_verified_at' => now(),
-            ]);
+            $user = User::where('email', $data['email'])->first();
+
+            if (! $user) {
+                $user = User::create([
+                    'name' => $data['owner_name'],
+                    'email' => $data['email'],
+                    'password' => Hash::make($this->plainPassword),
+                    'role' => User::ROLE_SHOP_OWNER,
+                    'phone' => $data['contact_no'] ?? null,
+                    'is_active' => ($data['status'] ?? Shop::STATUS_APPROVED) === Shop::STATUS_APPROVED,
+                    'email_verified_at' => now(),
+                ]);
+            } elseif (($data['status'] ?? Shop::STATUS_APPROVED) === Shop::STATUS_APPROVED && ! $user->is_active) {
+                $user->update(['is_active' => true]);
+            }
 
             $data['user_id'] = $user->id;
 
