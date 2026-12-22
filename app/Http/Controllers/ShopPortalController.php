@@ -811,6 +811,7 @@ class ShopPortalController extends Controller
             return [
                 'id' => $sp->id,
                 'name' => $sp->name,
+                'product_code' => $sp->product_code,
                 'barcode' => $sp->barcode,
                 'category_name' => $sp->category_name ?: 'General',
                 'brand_name' => $sp->brand_name,
@@ -869,6 +870,14 @@ class ShopPortalController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'min:2', 'max:255'],
+            'product_code' => [
+                'nullable',
+                'string',
+                'max:60',
+                Rule::unique('shop_products', 'product_code')
+                    ->where(fn ($q) => $q->where('user_id', $user->id))
+                    ->ignore($shopProduct->id),
+            ],
             'barcode' => [
                 'nullable',
                 'string',
@@ -882,10 +891,14 @@ class ShopPortalController extends Controller
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
+        $productCode = filled($validated['product_code'] ?? null)
+            ? strtoupper(trim((string) $validated['product_code']))
+            : null;
         $barcode = filled($validated['barcode'] ?? null) ? trim((string) $validated['barcode']) : null;
 
         $shopProduct->update([
             'name' => trim($validated['name']),
+            'product_code' => $productCode,
             'barcode' => $barcode,
             'retail_price' => round((float) $validated['retail_price'], 2),
             'low_stock_alert' => round((float) $validated['low_stock_alert'], 2),

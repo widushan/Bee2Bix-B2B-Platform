@@ -12,6 +12,7 @@ class ViewGrn extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            GrnResource::makePaySupplierAction(),
             GrnResource::makeDownloadPdfAction(),
             GrnResource::makePrintPdfAction(),
         ];

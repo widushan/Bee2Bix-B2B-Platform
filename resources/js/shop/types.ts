@@ -185,6 +185,7 @@ export interface ShopStockMovementRecord {
 export interface ShopStockProduct {
     id: number;
     name: string;
+    product_code: string | null;
     barcode: string | null;
     category_name: string;
     brand_name: string | null;

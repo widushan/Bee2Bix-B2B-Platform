@@ -2,6 +2,7 @@
 
 namespace App\Filament\Distributor\Pages;
 
+use App\Models\Grn;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
@@ -51,12 +52,29 @@ class Reports extends Page
             ->selectRaw('COALESCE(SUM(unit_cost * remaining_quantity), 0) as total')
             ->value('total');
 
+        $supplierPayables = (float) Grn::where('distributor_id', $distributorId)
+            ->where('payment_status', '!=', Grn::PAYMENT_PAID)
+            ->selectRaw('COALESCE(SUM(CASE WHEN total_amount > paid_amount THEN total_amount - paid_amount ELSE 0 END), 0) as total')
+            ->value('total');
+
         return [
             'today_sales' => $todaySales,
             'total_sales' => $totalSales,
             'outstanding_credit' => $outstandingCredit,
+            'supplier_payables' => $supplierPayables,
             'stock_valuation' => $stockValuation,
         ];
+    }
+
+    public function getUnpaidSupplierGrns(): Collection
+    {
+        return Grn::forCurrentDistributor()
+            ->with('supplier')
+            ->where('total_amount', '>', 0)
+            ->where('payment_status', '!=', Grn::PAYMENT_PAID)
+            ->orderByDesc('received_date')
+            ->limit(15)
+            ->get();
     }
 
     public function getTopProducts(): Collection

@@ -33,7 +33,7 @@ class ShopPaymentResource extends DistributorResourceBase
 
     protected static string | UnitEnum | null $navigationGroup = 'Orders & Payments';
 
-    protected static ?string $navigationLabel = 'Payments';
+    protected static ?string $navigationLabel = 'Shop Payments';
 
     protected static ?string $modelLabel = 'Shop Payment';
 

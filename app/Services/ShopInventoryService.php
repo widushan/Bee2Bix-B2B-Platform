@@ -274,6 +274,7 @@ class ShopInventoryService
             $sourceName = $source->name;
             $sourceStock = (float) $source->stock_quantity;
             $sourceBarcode = $source->barcode;
+            $sourceProductCode = $source->product_code;
             $sourceImage = $source->image;
 
             // Move batches, movements, and distributor links to target
@@ -286,12 +287,15 @@ class ShopInventoryService
             ShopProductLink::where('shop_product_id', $source->id)
                 ->update(['shop_product_id' => $target->id]);
 
-            // Delete source BEFORE adopting barcode so unique(user_id, barcode) never collides
+            // Delete source BEFORE adopting barcode/code so unique indexes never collide
             $source->delete();
 
             $targetUpdates = [];
             if (blank($target->barcode) && filled($sourceBarcode)) {
                 $targetUpdates['barcode'] = $sourceBarcode;
+            }
+            if (blank($target->product_code) && filled($sourceProductCode)) {
+                $targetUpdates['product_code'] = $sourceProductCode;
             }
             if (blank($target->image) && filled($sourceImage)) {
                 $targetUpdates['image'] = $sourceImage;
@@ -369,6 +373,7 @@ class ShopInventoryService
         $shopProduct = ShopProduct::create([
             'user_id' => $userId,
             'barcode' => $barcode,
+            'product_code' => ShopProduct::generateProductCode($userId),
             'name' => $distProduct?->name ?: $item->product_name,
             'category_name' => $distProduct?->category?->name,
             'brand_name' => $distProduct?->brand?->name,

@@ -15,6 +15,10 @@ class Grn extends Model
     public const TYPE_PURCHASE_ORDER = 'purchase_order';
     public const TYPE_DIRECT = 'direct';
 
+    public const PAYMENT_UNPAID = 'unpaid';
+    public const PAYMENT_PARTIAL = 'partial';
+    public const PAYMENT_PAID = 'paid';
+
     protected $fillable = [
         'distributor_id',
         'supplier_id',
@@ -24,6 +28,8 @@ class Grn extends Model
         'type',
         'received_date',
         'total_amount',
+        'paid_amount',
+        'payment_status',
         'notes',
         'created_by',
     ];
@@ -33,6 +39,7 @@ class Grn extends Model
         return [
             'received_date' => 'date',
             'total_amount' => 'decimal:2',
+            'paid_amount' => 'decimal:2',
         ];
     }
 
@@ -81,6 +88,33 @@ class Grn extends Model
     public function stockBatches(): HasMany
     {
         return $this->hasMany(StockBatch::class);
+    }
+
+    public function supplierPayments(): HasMany
+    {
+        return $this->hasMany(SupplierPayment::class);
+    }
+
+    public function getBalanceDueAttribute(): float
+    {
+        return max(0.0, round((float) $this->total_amount - (float) $this->paid_amount, 2));
+    }
+
+    public function syncPaymentStatus(): void
+    {
+        $paid = round((float) $this->supplierPayments()->sum('amount'), 2);
+        $total = round((float) $this->total_amount, 2);
+
+        $status = match (true) {
+            $paid <= 0.0 => self::PAYMENT_UNPAID,
+            $total > 0 && $paid + 0.009 >= $total => self::PAYMENT_PAID,
+            default => self::PAYMENT_PARTIAL,
+        };
+
+        $this->updateQuietly([
+            'paid_amount' => $paid,
+            'payment_status' => $status,
+        ]);
     }
 
     public function creator(): BelongsTo

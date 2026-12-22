@@ -62,6 +62,7 @@ export function ShopStockTab({
     // Edit modal state
     const [editProduct, setEditProduct] = useState<ShopStockProduct | null>(null);
     const [editName, setEditName] = useState('');
+    const [editProductCode, setEditProductCode] = useState('');
     const [editBarcode, setEditBarcode] = useState('');
     const [editRetailPrice, setEditRetailPrice] = useState('0');
     const [editLowAlert, setEditLowAlert] = useState('5');
@@ -84,6 +85,7 @@ export function ShopStockTab({
             if (!q) return true;
             return (
                 p.name.toLowerCase().includes(q) ||
+                (p.product_code || '').toLowerCase().includes(q) ||
                 (p.barcode || '').toLowerCase().includes(q) ||
                 (p.brand_name || '').toLowerCase().includes(q) ||
                 (p.category_name || '').toLowerCase().includes(q) ||
@@ -105,6 +107,7 @@ export function ShopStockTab({
     const openEditModal = (product: ShopStockProduct) => {
         setEditProduct(product);
         setEditName(product.name);
+        setEditProductCode(product.product_code || '');
         setEditBarcode(product.barcode || '');
         setEditRetailPrice(String(product.retail_price || 0));
         setEditLowAlert(String(product.low_stock_alert ?? 5));
@@ -160,6 +163,7 @@ export function ShopStockTab({
         try {
             const { data } = await axios.patch(`/shop/api/stock/${editProduct.id}`, {
                 name: editName.trim(),
+                product_code: editProductCode.trim() || null,
                 barcode: editBarcode.trim() || null,
                 retail_price: Number(editRetailPrice || 0),
                 low_stock_alert: Number(editLowAlert || 0),
@@ -319,7 +323,7 @@ export function ShopStockTab({
                         type="text"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Search by product name, barcode, brand, or distributor..."
+                        placeholder="Search by product name, shop code, barcode, brand, or distributor..."
                         className="w-full rounded-xl border border-navy/15 bg-[#F8FAFC] py-2 pl-10 pr-3 text-sm text-navy outline-none focus:border-honey focus:bg-white"
                     />
                 </div>
@@ -404,6 +408,11 @@ export function ShopStockTab({
                                                     <h3 className="font-heading text-base font-extrabold text-navy">
                                                         {product.name}
                                                     </h3>
+                                                    {product.product_code && (
+                                                        <span className="rounded-md bg-navy px-2 py-0.5 font-mono text-[10px] font-bold text-honey">
+                                                            {product.product_code}
+                                                        </span>
+                                                    )}
                                                     {product.size_with_dimension && (
                                                         <span className="rounded bg-light-grey px-2 py-0.5 text-[11px] font-semibold text-navy/75">
                                                             {product.size_with_dimension}
@@ -926,17 +935,31 @@ export function ShopStockTab({
                                 />
                             </div>
 
-                            <div>
-                                <label className="mb-1 block text-xs font-semibold text-navy/75">
-                                    Barcode (Used to Auto-Merge Same Items Across Distributors)
-                                </label>
-                                <input
-                                    type="text"
-                                    value={editBarcode}
-                                    onChange={(e) => setEditBarcode(e.target.value)}
-                                    placeholder="Optional EAN / factory barcode"
-                                    className="w-full rounded-xl border border-navy/15 px-3 py-2 text-sm text-navy outline-none focus:border-honey"
-                                />
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold text-navy/75">
+                                        Shop Product Code
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={editProductCode}
+                                        onChange={(e) => setEditProductCode(e.target.value)}
+                                        placeholder="e.g. SHP-0001 or EGB500"
+                                        className="w-full rounded-xl border border-navy/15 px-3 py-2 font-mono text-sm font-semibold uppercase text-navy outline-none focus:border-honey"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold text-navy/75">
+                                        Barcode (Auto-Merge Key)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={editBarcode}
+                                        onChange={(e) => setEditBarcode(e.target.value)}
+                                        placeholder="Optional factory barcode"
+                                        className="w-full rounded-xl border border-navy/15 px-3 py-2 text-sm text-navy outline-none focus:border-honey"
+                                    />
+                                </div>
                             </div>
 
                             <div className="grid grid-cols-2 gap-3">
@@ -1054,6 +1077,7 @@ export function ShopStockTab({
                                 >
                                     {products.map((p) => (
                                         <option key={p.id} value={String(p.id)}>
+                                            {p.product_code ? `[${p.product_code}] ` : ''}
                                             {p.name} ({formatQty(p.stock_quantity)} units
                                             {p.barcode ? ` • ${p.barcode}` : ' • No Barcode'})
                                         </option>
@@ -1075,6 +1099,7 @@ export function ShopStockTab({
                                         .filter((p) => String(p.id) !== mergeSourceId)
                                         .map((p) => (
                                             <option key={p.id} value={String(p.id)}>
+                                                {p.product_code ? `[${p.product_code}] ` : ''}
                                                 {p.name} ({formatQty(p.stock_quantity)} units
                                                 {p.barcode ? ` • ${p.barcode}` : ' • No Barcode'})
                                             </option>

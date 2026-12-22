@@ -18,6 +18,7 @@ use App\Models\ShopPayment;
 use App\Models\ShopReturn;
 use App\Models\StockBatch;
 use App\Models\Supplier;
+use App\Models\SupplierPayment;
 use App\Models\SupplierReturn;
 use App\Models\User;
 use App\Services\InventoryService;
@@ -82,6 +83,7 @@ class DistributorPortalTest extends TestCase
             '/distributor/orders',
             '/distributor/orders/create',
             '/distributor/shop-payments',
+            '/distributor/supplier-payments',
             '/distributor/supplier-returns',
             '/distributor/shop-returns',
             '/distributor/sales-reps',
@@ -304,6 +306,37 @@ class DistributorPortalTest extends TestCase
 
         $inventory->approveShopPayment($payment, $user);
         $this->assertEquals(39400.0, (float) $shop->fresh()->credit_balance);
+
+        // 5b. Supplier Payments against GRN (Partial -> Paid -> Delete rolls back to Partial)
+        $this->assertSame(Grn::PAYMENT_UNPAID, $grn1->fresh()->payment_status);
+
+        $supPay1 = SupplierPayment::create([
+            'distributor_id' => $distributor->id,
+            'supplier_id' => $supplier->id,
+            'grn_id' => $grn1->id,
+            'amount' => 20000,
+            'payment_method' => SupplierPayment::METHOD_BANK_TRANSFER,
+            'cheque_or_slip_ref' => 'BOC-SUP-01',
+        ]);
+
+        $this->assertSame(Grn::PAYMENT_PARTIAL, $grn1->fresh()->payment_status);
+        $this->assertEquals(20000.0, (float) $grn1->fresh()->paid_amount);
+        $this->assertEquals(25000.0, $grn1->fresh()->balance_due);
+
+        $supPay2 = SupplierPayment::create([
+            'distributor_id' => $distributor->id,
+            'supplier_id' => $supplier->id,
+            'grn_id' => $grn1->id,
+            'amount' => 25000,
+            'payment_method' => SupplierPayment::METHOD_CASH,
+        ]);
+
+        $this->assertSame(Grn::PAYMENT_PAID, $grn1->fresh()->payment_status);
+        $this->assertEquals(0.0, $grn1->fresh()->balance_due);
+
+        $supPay2->delete();
+        $this->assertSame(Grn::PAYMENT_PARTIAL, $grn1->fresh()->payment_status);
+        $this->assertEquals(20000.0, (float) $grn1->fresh()->paid_amount);
 
         // 6. Supplier Return deducts 5 units from remaining Batch 2
         $batch2 = StockBatch::where('grn_invoice_no', 'GRN-DIRECT-002')->firstOrFail();
@@ -660,6 +693,7 @@ class DistributorPortalTest extends TestCase
             '/distributor/purchase-orders',
             '/distributor/direct-grn',
             '/distributor/grns',
+            '/distributor/supplier-payments',
             '/distributor/supplier-returns',
             '/distributor/shop-returns',
             '/distributor/sales-reps',

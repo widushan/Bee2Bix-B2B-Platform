@@ -469,6 +469,7 @@ class ShopOwnerPortalTest extends TestCase
             ->firstOrFail();
 
         $this->assertSame(1, ShopProduct::where('user_id', $shopUser->id)->where('barcode', '4791066001648')->count());
+        $this->assertSame('SHP-0001', $egbShopProduct->product_code);
         $this->assertEquals(36.0, (float) $egbShopProduct->stock_quantity);
         $this->assertSame(2, ShopStockBatch::where('shop_product_id', $egbShopProduct->id)->count());
 
@@ -492,14 +493,17 @@ class ShopOwnerPortalTest extends TestCase
         $this->assertEquals(35.0, (float) $masterNice->fresh()->stock_quantity);
         $this->assertSame(2, ShopProduct::where('user_id', $shopUser->id)->count());
 
-        // 3. Edit retail price & low stock alert, then record FIFO sale of 26 EGB units (24 from batch 1 + 2 from batch 2)
+        // 3. Edit shop product code, retail price & low stock alert, then record FIFO sale of 26 EGB units
         $this->patchJson("/shop/api/stock/{$egbShopProduct->id}", [
             'name' => 'Elephant House EGB 500ml',
+            'product_code' => 'EGB-500',
             'barcode' => '4791066001648',
             'retail_price' => 180,
             'low_stock_alert' => 10,
             'notes' => 'Cooler shelf 1',
         ])->assertOk()->assertJsonPath('ok', true);
+
+        $this->assertSame('EGB-500', $egbShopProduct->fresh()->product_code);
 
         $this->postJson("/shop/api/stock/{$egbShopProduct->id}/movement", [
             'type' => 'sale',

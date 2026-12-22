@@ -11,6 +11,7 @@ class ShopProduct extends Model
     protected $fillable = [
         'user_id',
         'barcode',
+        'product_code',
         'name',
         'category_name',
         'brand_name',
@@ -57,5 +58,18 @@ class ShopProduct extends Model
     {
         $total = (float) $this->batches()->sum('remaining_quantity');
         $this->update(['stock_quantity' => round(max(0, $total), 2)]);
+    }
+
+    public static function generateProductCode(int $userId): string
+    {
+        $seq = static::where('user_id', $userId)->count() + 1;
+        $code = 'SHP-' . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+
+        while (static::where('user_id', $userId)->where('product_code', $code)->exists()) {
+            $seq++;
+            $code = 'SHP-' . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+        }
+
+        return $code;
     }
 }

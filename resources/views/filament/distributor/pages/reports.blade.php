@@ -3,6 +3,7 @@
         $metrics = $this->getSummaryMetrics();
         $topProducts = $this->getTopProducts();
         $creditShops = $this->getOutstandingCreditShops();
+        $unpaidGrns = $this->getUnpaidSupplierGrns();
         $lowStock = $this->getLowStockProducts();
     @endphp
 
@@ -56,6 +57,10 @@
             <div class="bee-report-val" style="color: #b45309;">LKR {{ number_format($metrics['outstanding_credit'], 2) }}</div>
         </div>
         <div class="bee-report-card">
+            <div class="bee-report-label">Payable to Suppliers</div>
+            <div class="bee-report-val" style="color: #be123c;">LKR {{ number_format($metrics['supplier_payables'], 2) }}</div>
+        </div>
+        <div class="bee-report-card">
             <div class="bee-report-label">Current Stock Valuation</div>
             <div class="bee-report-val" style="color: #047857;">LKR {{ number_format($metrics['stock_valuation'], 2) }}</div>
         </div>
@@ -89,6 +94,39 @@
                     </tr>
                 @empty
                     <tr><td colspan="5" style="text-align:center; color:#64748b;">No retail shops registered yet.</td></tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
+
+    {{-- Supplier Payables (Unpaid / Partial GRNs) --}}
+    <div class="bee-report-section">
+        <div class="bee-report-section-head">
+            <div class="bee-report-section-title">Supplier Payables (Unpaid &amp; Partial GRNs)</div>
+        </div>
+        <table class="bee-report-table">
+            <thead>
+                <tr>
+                    <th>GRN Invoice</th>
+                    <th>Supplier</th>
+                    <th>Received Date</th>
+                    <th>GRN Total</th>
+                    <th>Paid</th>
+                    <th>Balance Due</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse ($unpaidGrns as $grn)
+                    <tr>
+                        <td style="font-weight: 600;">{{ $grn->grn_invoice_no }}</td>
+                        <td>{{ $grn->supplier?->name }}</td>
+                        <td>{{ $grn->received_date?->format('M d, Y') }}</td>
+                        <td>LKR {{ number_format((float) $grn->total_amount, 2) }}</td>
+                        <td style="color: #047857;">LKR {{ number_format((float) $grn->paid_amount, 2) }}</td>
+                        <td style="font-weight: 700; color: #be123c;">LKR {{ number_format($grn->balance_due, 2) }}</td>
+                    </tr>
+                @empty
+                    <tr><td colspan="6" style="text-align:center; color:#047857;">All supplier GRNs are fully paid.</td></tr>
                 @endforelse
             </tbody>
         </table>

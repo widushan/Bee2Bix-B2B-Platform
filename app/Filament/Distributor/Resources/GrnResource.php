@@ -6,6 +6,7 @@ use App\Filament\Distributor\Resources\GrnResource\Pages;
 use App\Models\Grn;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
+use App\Models\SupplierPayment;
 use App\Support\Bee2BixConstants;
 use App\Support\DistributorContext;
 use App\Support\ProductLookupHelper;
@@ -13,6 +14,7 @@ use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
@@ -20,6 +22,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -451,8 +454,18 @@ class GrnResource extends DistributorResourceBase
                             ->formatStateUsing(fn (string $state): string => $state === Grn::TYPE_PURCHASE_ORDER ? 'Purchase Order' : 'Direct GRN')
                             ->color(fn (string $state): string => $state === Grn::TYPE_PURCHASE_ORDER ? 'info' : 'warning'),
                         TextEntry::make('received_date')->label('Received Date')->date('M d, Y'),
-                        TextEntry::make('supplier.name')->label('Supplier')->weight('bold')->columnSpan(2),
-                        TextEntry::make('total_amount')->label('Total Amount')->money('LKR')->weight('bold')->columnSpan(2),
+                        TextEntry::make('supplier.name')->label('Supplier')->weight('bold')->columnSpan(1),
+                        TextEntry::make('total_amount')->label('Total Amount')->money('LKR')->weight('bold'),
+                        TextEntry::make('paid_amount')->label('Paid to Supplier')->money('LKR')->color('success'),
+                        TextEntry::make('payment_status')
+                            ->label('Payment Status')
+                            ->badge()
+                            ->formatStateUsing(fn (?string $state): string => ucfirst($state ?: Grn::PAYMENT_UNPAID))
+                            ->color(fn (?string $state): string => match ($state) {
+                                Grn::PAYMENT_PAID => 'success',
+                                Grn::PAYMENT_PARTIAL => 'warning',
+                                default => 'danger',
+                            }),
                         TextEntry::make('notes')->placeholder('No notes')->columnSpanFull(),
                     ]),
 
@@ -537,6 +550,20 @@ class GrnResource extends DistributorResourceBase
                     ->sortable()
                     ->weight('bold'),
 
+                Tables\Columns\TextColumn::make('payment_status')
+                    ->label('Payment')
+                    ->badge()
+                    ->formatStateUsing(fn (?string $state): string => ucfirst($state ?: Grn::PAYMENT_UNPAID))
+                    ->description(fn (Grn $record): ?string => $record->payment_status === Grn::PAYMENT_PARTIAL
+                        ? 'Bal: LKR ' . number_format($record->balance_due, 2)
+                        : null)
+                    ->color(fn (?string $state): string => match ($state) {
+                        Grn::PAYMENT_PAID => 'success',
+                        Grn::PAYMENT_PARTIAL => 'warning',
+                        default => 'danger',
+                    })
+                    ->sortable(),
+
                 Tables\Columns\TextColumn::make('received_date')
                     ->label('Received Date')
                     ->date('M d, Y')
@@ -549,14 +576,91 @@ class GrnResource extends DistributorResourceBase
                         Grn::TYPE_PURCHASE_ORDER => 'Purchase Order GRN',
                         Grn::TYPE_DIRECT => 'Direct GRN',
                     ]),
+                SelectFilter::make('payment_status')
+                    ->label('Payment Status')
+                    ->options([
+                        Grn::PAYMENT_UNPAID => 'Unpaid',
+                        Grn::PAYMENT_PARTIAL => 'Partial',
+                        Grn::PAYMENT_PAID => 'Paid',
+                    ]),
             ])
             ->recordActions([
+                static::makePaySupplierAction(),
                 ViewAction::make()->color('gray'),
                 static::makeDownloadPdfAction(),
                 static::makePrintPdfAction(),
             ])
             ->emptyStateHeading('No GRNs recorded yet')
             ->emptyStateDescription('Receive goods via a Purchase Order or Direct GRN to automatically update batch-wise stock.');
+    }
+
+    public static function makePaySupplierAction(): Action
+    {
+        return Action::make('paySupplier')
+            ->label('Pay')
+            ->icon('heroicon-o-credit-card')
+            ->color('success')
+            ->visible(fn (Grn $record): bool => (float) $record->total_amount > 0 && $record->payment_status !== Grn::PAYMENT_PAID)
+            ->modalHeading(fn (Grn $record): string => "Pay Supplier — {$record->grn_invoice_no}")
+            ->modalDescription(fn (Grn $record): string => "Supplier: {$record->supplier?->name} • Total: LKR " . number_format((float) $record->total_amount, 2) . ' • Balance Due: LKR ' . number_format($record->balance_due, 2))
+            ->schema([
+                TextInput::make('amount')
+                    ->label('Amount Paid (LKR)')
+                    ->numeric()
+                    ->prefix('LKR')
+                    ->minValue(0.01)
+                    ->default(fn (Grn $record): float => $record->balance_due)
+                    ->required(),
+
+                Select::make('payment_method')
+                    ->label('Payment Method')
+                    ->options([
+                        SupplierPayment::METHOD_BANK_TRANSFER => 'Bank Transfer / Deposit',
+                        SupplierPayment::METHOD_CASH => 'Cash Payment',
+                        SupplierPayment::METHOD_CHEQUE => 'Cheque',
+                    ])
+                    ->default(SupplierPayment::METHOD_BANK_TRANSFER)
+                    ->required(),
+
+                DatePicker::make('payment_date')
+                    ->label('Payment Date')
+                    ->default(now())
+                    ->required(),
+
+                TextInput::make('cheque_or_slip_ref')
+                    ->label('Cheque No / Bank Ref (Optional)')
+                    ->maxLength(80),
+
+                FileUpload::make('payment_slip')
+                    ->label('Payment Slip / Receipt (Optional)')
+                    ->disk('public')
+                    ->directory('supplier-payment-slips')
+                    ->image()
+                    ->maxSize(2048),
+
+                Textarea::make('notes')
+                    ->label('Notes')
+                    ->rows(2),
+            ])
+            ->action(function (Grn $record, array $data): void {
+                $payment = SupplierPayment::create([
+                    'distributor_id' => $record->distributor_id,
+                    'supplier_id' => $record->supplier_id,
+                    'grn_id' => $record->id,
+                    'amount' => round((float) $data['amount'], 2),
+                    'payment_method' => $data['payment_method'],
+                    'payment_date' => $data['payment_date'],
+                    'cheque_or_slip_ref' => $data['cheque_or_slip_ref'] ?? null,
+                    'payment_slip' => $data['payment_slip'] ?? null,
+                    'notes' => $data['notes'] ?? null,
+                ]);
+
+                Notification::make()
+                    ->title('Supplier Payment Recorded')
+                    ->body("Payment {$payment->payment_reference} (LKR " . number_format((float) $payment->amount, 2) . ") recorded for {$record->supplier?->name}.")
+                    ->success()
+                    ->send();
+            });
     }
 
     public static function makeDownloadPdfAction(): Action
