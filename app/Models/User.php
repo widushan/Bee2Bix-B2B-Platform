@@ -4,15 +4,17 @@ namespace App\Models;
 
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
+use Filament\Models\Contracts\HasAvatar;
 use Filament\Panel;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\HasApiTokens;
 
-class User extends Authenticatable implements FilamentUser
+class User extends Authenticatable implements FilamentUser, HasAvatar
 {
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
@@ -33,6 +35,7 @@ class User extends Authenticatable implements FilamentUser
         'password',
         'role',
         'phone',
+        'avatar',
         'is_active',
         'email_verified_at',
     ];
@@ -72,12 +75,40 @@ class User extends Authenticatable implements FilamentUser
         }
 
         if ($panel->getId() === 'distributor') {
-            return $this->role === self::ROLE_DISTRIBUTOR
-                && $this->distributor !== null
-                && $this->distributor->status === Distributor::STATUS_ACTIVE;
+            if ($this->role === self::ROLE_DISTRIBUTOR) {
+                return $this->distributor !== null
+                    && $this->distributor->status === Distributor::STATUS_ACTIVE;
+            }
+
+            if ($this->role === self::ROLE_SALES_REP) {
+                $rep = $this->salesRep;
+
+                return $rep !== null
+                    && $rep->is_active
+                    && $rep->distributor !== null
+                    && $rep->distributor->status === Distributor::STATUS_ACTIVE;
+            }
+
+            return false;
         }
 
         return false;
+    }
+
+    public function getFilamentAvatarUrl(): ?string
+    {
+        if (filled($this->avatar) && Storage::disk('public')->exists($this->avatar)) {
+            return Storage::disk('public')->url($this->avatar);
+        }
+
+        if ($this->isDistributor()) {
+            $logo = $this->distributor?->business_logo;
+            if (filled($logo) && Storage::disk('public')->exists($logo)) {
+                return Storage::disk('public')->url($logo);
+            }
+        }
+
+        return null;
     }
 
     public function isSuperAdmin(): bool
@@ -90,6 +121,11 @@ class User extends Authenticatable implements FilamentUser
         return $this->role === self::ROLE_DISTRIBUTOR;
     }
 
+    public function isSalesRep(): bool
+    {
+        return $this->role === self::ROLE_SALES_REP;
+    }
+
     public function isShopOwner(): bool
     {
         return $this->role === self::ROLE_SHOP_OWNER;
@@ -99,7 +135,7 @@ class User extends Authenticatable implements FilamentUser
     {
         return match ($this->role) {
             self::ROLE_SUPER_ADMIN => '/admin',
-            self::ROLE_DISTRIBUTOR => '/distributor',
+            self::ROLE_DISTRIBUTOR, self::ROLE_SALES_REP => '/distributor',
             default => '/shop',
         };
     }
@@ -107,6 +143,11 @@ class User extends Authenticatable implements FilamentUser
     public function distributor(): HasOne
     {
         return $this->hasOne(Distributor::class);
+    }
+
+    public function salesRep(): HasOne
+    {
+        return $this->hasOne(SalesRep::class);
     }
 
     public function shops(): HasMany

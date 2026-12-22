@@ -26,6 +26,11 @@ class Reports extends Page
 
     protected string $view = 'filament.distributor.pages.reports';
 
+    public static function canAccess(): bool
+    {
+        return DistributorContext::isDistributorOwner();
+    }
+
     public function getSummaryMetrics(): array
     {
         $distributorId = DistributorContext::id();

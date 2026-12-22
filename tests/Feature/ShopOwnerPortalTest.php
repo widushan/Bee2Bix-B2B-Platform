@@ -9,7 +9,9 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\Shop;
 use App\Models\ShopPayment;
+use App\Models\ShopProduct;
 use App\Models\ShopReturn;
+use App\Models\ShopStockBatch;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\InventoryService;
@@ -244,5 +246,285 @@ class ShopOwnerPortalTest extends TestCase
             'product_id' => $product->id,
             'status' => ShopReturn::STATUS_PENDING,
         ]);
+    }
+
+    public function test_shop_owner_can_view_and_update_profile_logo_and_password(): void
+    {
+        Storage::fake('public');
+
+        [, $dist1] = $this->createDistributor('dist1@profile.lk', 'Alpha Wholesale');
+        [, $dist2] = $this->createDistributor('dist2@profile.lk', 'Beta Wholesale');
+
+        $shopUser = User::create([
+            'name' => 'Kamal Silva',
+            'email' => 'kamal@shop.lk',
+            'password' => Hash::make('OldPass@#2027'),
+            'role' => User::ROLE_SHOP_OWNER,
+            'phone' => '+94 77 111 2233',
+            'is_active' => true,
+        ]);
+
+        $shop1 = Shop::create([
+            'distributor_id' => $dist1->id,
+            'user_id' => $shopUser->id,
+            'shop_name' => 'Kamal Stores',
+            'owner_name' => 'Kamal Silva',
+            'contact_no' => '+94 77 111 2233',
+            'location' => 'Maharagama',
+            'email' => 'kamal@shop.lk',
+            'credit_limit' => 50000,
+            'credit_balance' => 0,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        $shop2 = Shop::create([
+            'distributor_id' => $dist2->id,
+            'user_id' => $shopUser->id,
+            'shop_name' => 'Kamal Stores',
+            'owner_name' => 'Kamal Silva',
+            'contact_no' => '+94 77 111 2233',
+            'location' => 'Maharagama',
+            'email' => 'kamal@shop.lk',
+            'credit_limit' => 30000,
+            'credit_balance' => 0,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        $this->actingAs($shopUser);
+
+        // 1. Fetch profile
+        $this->getJson('/shop/api/profile')
+            ->assertOk()
+            ->assertJsonPath('profile.shop_name', 'Kamal Stores')
+            ->assertJsonPath('profile.owner_name', 'Kamal Silva')
+            ->assertJsonPath('profile.email', 'kamal@shop.lk')
+            ->assertJsonCount(2, 'distributors');
+
+        // 2. Update profile + upload logo (syncs user and all linked shop records)
+        $tinyPng = base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        );
+        $logo = UploadedFile::fake()->createWithContent('shop-logo.png', $tinyPng);
+
+        $updateRes = $this->post('/shop/api/profile', [
+            'shop_name' => 'Kamal Super Center',
+            'owner_name' => 'Kamal N. Silva',
+            'contact_no' => '+94 71 999 8877',
+            'location' => 'No. 22, High Level Rd, Maharagama',
+            'email' => 'kamalsuper@shop.lk',
+            'shop_logo' => $logo,
+        ], ['Accept' => 'application/json'])->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('profile.shop_name', 'Kamal Super Center')
+            ->assertJsonPath('profile.email', 'kamalsuper@shop.lk');
+
+        $shopUser->refresh();
+        $shop1->refresh();
+        $shop2->refresh();
+
+        $this->assertSame('Kamal N. Silva', $shopUser->name);
+        $this->assertSame('kamalsuper@shop.lk', $shopUser->email);
+        $this->assertSame('+94 71 999 8877', $shopUser->phone);
+
+        $this->assertSame('Kamal Super Center', $shop1->shop_name);
+        $this->assertSame('Kamal Super Center', $shop2->shop_name);
+        $this->assertSame('kamalsuper@shop.lk', $shop1->email);
+        $this->assertSame('kamalsuper@shop.lk', $shop2->email);
+        $this->assertNotNull($shop1->shop_logo);
+        $this->assertSame($shop1->shop_logo, $shop2->shop_logo);
+        Storage::disk('public')->assertExists($shop1->shop_logo);
+        $this->assertNotNull($updateRes->json('profile.shop_logo_url'));
+
+        // 3. Reject wrong current password
+        $this->postJson('/shop/api/profile/password', [
+            'current_password' => 'WrongPassword',
+            'password' => 'NewPass@#2027',
+            'password_confirmation' => 'NewPass@#2027',
+        ])->assertStatus(422);
+
+        // 4. Update password with valid current password
+        $this->postJson('/shop/api/profile/password', [
+            'current_password' => 'OldPass@#2027',
+            'password' => 'NewPass@#2027',
+            'password_confirmation' => 'NewPass@#2027',
+        ])->assertOk()->assertJsonPath('ok', true);
+
+        $this->assertTrue(Hash::check('NewPass@#2027', $shopUser->fresh()->password));
+    }
+
+    public function test_shop_inventory_auto_merges_barcodes_supports_manual_merge_and_fifo_sales(): void
+    {
+        [, $dist1] = $this->createDistributor('dist1@stock.lk', 'Go Cart');
+        [, $dist2] = $this->createDistributor('dist2@stock.lk', 'Med Way');
+
+        $shopUser = User::create([
+            'name' => 'Jude Perera',
+            'email' => 'jude@stock.lk',
+            'password' => Hash::make('Shop@#2027'),
+            'role' => User::ROLE_SHOP_OWNER,
+            'is_active' => true,
+        ]);
+
+        $shop1 = Shop::create([
+            'distributor_id' => $dist1->id,
+            'user_id' => $shopUser->id,
+            'shop_name' => 'Jude Grocery Mart',
+            'owner_name' => 'Jude Perera',
+            'contact_no' => '+94 77 123 4567',
+            'location' => 'Colombo',
+            'email' => 'jude@stock.lk',
+            'credit_limit' => 200000,
+            'credit_balance' => 0,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        $shop2 = Shop::create([
+            'distributor_id' => $dist2->id,
+            'user_id' => $shopUser->id,
+            'shop_name' => 'Jude Grocery Mart',
+            'owner_name' => 'Jude Perera',
+            'contact_no' => '+94 77 123 4567',
+            'location' => 'Colombo',
+            'email' => 'jude@stock.lk',
+            'credit_limit' => 200000,
+            'credit_balance' => 0,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        $inventory = app(InventoryService::class);
+
+        $seedProductStock = function (Distributor $dist, string $code, ?string $barcode, string $name, float $price, float $stock) use ($inventory): Product {
+            $supplier = Supplier::firstOrCreate(
+                ['distributor_id' => $dist->id, 'name' => 'Default Supplier'],
+                ['phone' => '+94 11 000 0000'],
+            );
+            $product = Product::create([
+                'distributor_id' => $dist->id,
+                'product_code' => $code,
+                'barcode' => $barcode,
+                'name' => $name,
+                'wholesale_price' => $price,
+                'is_active' => true,
+            ]);
+            $grn = Grn::create([
+                'distributor_id' => $dist->id,
+                'supplier_id' => $supplier->id,
+                'grn_invoice_no' => 'GRN-' . $dist->id . '-' . $code,
+                'type' => Grn::TYPE_DIRECT,
+                'received_date' => now()->toDateString(),
+            ]);
+            GrnItem::create([
+                'grn_id' => $grn->id,
+                'product_id' => $product->id,
+                'product_code' => $code,
+                'barcode' => $barcode,
+                'product_name' => $name,
+                'packaging_type' => 'unit',
+                'pack_quantity' => $stock,
+                'items_per_pack' => 1,
+                'pack_price' => $price * 0.8,
+                'unit_price' => $price * 0.8,
+                'quantity' => $stock,
+                'total_price' => $stock * $price * 0.8,
+                'selling_pack_price' => $price,
+                'selling_unit_price' => $price,
+            ]);
+            $inventory->finalizeGrn($grn);
+
+            return $product->fresh();
+        };
+
+        // Same barcode across Go Cart & Med Way, different wholesale prices
+        $egb1 = $seedProductStock($dist1, 'GC-EGB', '4791066001648', 'Elephant House EGB 500ml', 150, 100);
+        $egb2 = $seedProductStock($dist2, 'MW-EGB', '4791066001648', 'EGB 500ml', 145, 100);
+
+        // No barcode & slightly different names across Go Cart & Med Way
+        $nice1 = $seedProductStock($dist1, 'GC-NICE', null, 'Munchee Biscuit Nice 400g', 440, 100);
+        $nice2 = $seedProductStock($dist2, 'MW-NICE', null, 'Munchee Nice 400g', 430, 100);
+
+        $this->actingAs($shopUser);
+
+        $placeAndDeliver = function (Distributor $dist, Product $prod, float $qty) use ($inventory): Order {
+            $res = $this->postJson('/shop/api/orders', [
+                'distributor_id' => $dist->id,
+                'payment_method' => 'cod',
+                'items' => [['product_id' => $prod->id, 'quantity' => $qty]],
+            ])->assertCreated();
+
+            $order = Order::findOrFail($res->json('order.id'));
+            $inventory->acceptOrder($order);
+            $inventory->markReadyForDelivery($order->fresh());
+            $inventory->dispatchOrder($order->fresh());
+            $this->postJson("/shop/api/orders/{$order->id}/confirm-received")->assertOk();
+
+            return $order->fresh();
+        };
+
+        // 1. Deliver EGB from Go Cart (24 @ 150) then from Med Way (12 @ 145) -> auto-merges by barcode!
+        $placeAndDeliver($dist1, $egb1, 24);
+        $placeAndDeliver($dist2, $egb2, 12);
+
+        $egbShopProduct = ShopProduct::where('user_id', $shopUser->id)
+            ->where('barcode', '4791066001648')
+            ->firstOrFail();
+
+        $this->assertSame(1, ShopProduct::where('user_id', $shopUser->id)->where('barcode', '4791066001648')->count());
+        $this->assertEquals(36.0, (float) $egbShopProduct->stock_quantity);
+        $this->assertSame(2, ShopStockBatch::where('shop_product_id', $egbShopProduct->id)->count());
+
+        // 2. Deliver unbarcoded Nice biscuit from both -> creates 2 items, then 1-click merge combines permanently
+        $placeAndDeliver($dist1, $nice1, 20);
+        $placeAndDeliver($dist2, $nice2, 10);
+
+        $masterNice = ShopProduct::where('user_id', $shopUser->id)->where('name', 'Munchee Biscuit Nice 400g')->firstOrFail();
+        $dupNice = ShopProduct::where('user_id', $shopUser->id)->where('name', 'Munchee Nice 400g')->firstOrFail();
+
+        $this->postJson('/shop/api/stock/merge', [
+            'source_product_id' => $dupNice->id,
+            'target_product_id' => $masterNice->id,
+        ])->assertOk()->assertJsonPath('ok', true);
+
+        $this->assertNull(ShopProduct::find($dupNice->id));
+        $this->assertEquals(30.0, (float) $masterNice->fresh()->stock_quantity);
+
+        // Future delivery from Med Way auto-merges into masterNice (no new duplicate created!)
+        $placeAndDeliver($dist2, $nice2, 5);
+        $this->assertEquals(35.0, (float) $masterNice->fresh()->stock_quantity);
+        $this->assertSame(2, ShopProduct::where('user_id', $shopUser->id)->count());
+
+        // 3. Edit retail price & low stock alert, then record FIFO sale of 26 EGB units (24 from batch 1 + 2 from batch 2)
+        $this->patchJson("/shop/api/stock/{$egbShopProduct->id}", [
+            'name' => 'Elephant House EGB 500ml',
+            'barcode' => '4791066001648',
+            'retail_price' => 180,
+            'low_stock_alert' => 10,
+            'notes' => 'Cooler shelf 1',
+        ])->assertOk()->assertJsonPath('ok', true);
+
+        $this->postJson("/shop/api/stock/{$egbShopProduct->id}/movement", [
+            'type' => 'sale',
+            'quantity' => 26,
+            'unit_price' => 180,
+            'notes' => 'Counter sales',
+        ])->assertOk()->assertJsonPath('ok', true);
+
+        $this->assertEquals(10.0, (float) $egbShopProduct->fresh()->stock_quantity);
+
+        $batches = ShopStockBatch::where('shop_product_id', $egbShopProduct->id)->orderBy('id')->get();
+        $this->assertEquals(0.0, (float) $batches[0]->remaining_quantity);
+        $this->assertEquals(10.0, (float) $batches[1]->remaining_quantity);
+
+        // GET /shop/api/stock returns accurate summary, best-price distributor sorting, and low stock flag
+        $stockRes = $this->getJson('/shop/api/stock')
+            ->assertOk()
+            ->assertJsonPath('summary.total_products', 2)
+            ->assertJsonPath('summary.total_units', 45)
+            ->assertJsonPath('summary.low_stock_count', 1)
+            ->assertJsonPath('summary.multi_distributor_count', 2);
+
+        $egbPayload = collect($stockRes->json('products'))->firstWhere('id', $egbShopProduct->id);
+        $this->assertTrue($egbPayload['is_low_stock']);
+        $this->assertSame('Med Way', $egbPayload['linked_distributors'][0]['distributor_name']);
+        $this->assertEquals(145.0, (float) $egbPayload['linked_distributors'][0]['wholesale_price']);
     }
 }

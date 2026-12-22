@@ -17,6 +17,8 @@ use UnitEnum;
 
 class StockResource extends DistributorResourceBase
 {
+    protected static bool $allowSalesRep = true;
+
     protected static ?string $model = Product::class;
 
     protected static string | BackedEnum | null $navigationIcon = 'heroicon-o-archive-box';

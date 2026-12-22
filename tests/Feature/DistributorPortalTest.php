@@ -12,6 +12,7 @@ use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
+use App\Models\SalesRep;
 use App\Models\Shop;
 use App\Models\ShopPayment;
 use App\Models\ShopReturn;
@@ -86,11 +87,19 @@ class DistributorPortalTest extends TestCase
             '/distributor/sales-reps',
             '/distributor/shops',
             '/distributor/reports',
+            '/distributor/profile',
         ];
 
         foreach ($routes as $url) {
             $this->actingAs($user)->get($url)->assertOk();
         }
+
+        $this->actingAs($user)
+            ->get('/distributor/profile')
+            ->assertOk()
+            ->assertSee($distributor->business_name)
+            ->assertSee('Business Profile')
+            ->assertSee('Change Password');
     }
 
     public function test_po_to_grn_batch_stock_order_deduction_invoice_payment_and_returns_workflow(): void
@@ -503,5 +512,164 @@ class DistributorPortalTest extends TestCase
         $this->assertEquals(235.0, (float) $product->fresh()->wholesale_price);
         $this->assertSame('unit', $product->fresh()->selling_packaging_type);
         $this->assertEquals(235.0, (float) $product->fresh()->pack_selling_price);
+    }
+
+    public function test_sales_rep_logs_into_distributor_portal_with_strict_rbac_and_delivery_workflow(): void
+    {
+        [, $distributor] = $this->createDistributorAccount('owner@repflow.lk', 'Go Cart Wholesale');
+
+        $repUser = User::create([
+            'name' => 'Nuwan Bandara',
+            'email' => 'nuwan@repflow.lk',
+            'password' => Hash::make('Rep@#2027'),
+            'role' => User::ROLE_SALES_REP,
+            'phone' => '+94 77 111 2233',
+            'is_active' => true,
+        ]);
+
+        $rep1 = SalesRep::create([
+            'distributor_id' => $distributor->id,
+            'user_id' => $repUser->id,
+            'name' => 'Nuwan Bandara',
+            'id_no' => 'SR-001',
+            'email' => 'nuwan@repflow.lk',
+            'phone' => '+94 77 111 2233',
+            'is_active' => true,
+        ]);
+
+        $rep2 = SalesRep::create([
+            'distributor_id' => $distributor->id,
+            'name' => 'Kasun Silva',
+            'id_no' => 'SR-002',
+            'email' => 'kasun@repflow.lk',
+            'is_active' => true,
+        ]);
+
+        $shop = Shop::create([
+            'distributor_id' => $distributor->id,
+            'shop_name' => 'Jude Grocery Mart',
+            'owner_name' => 'Jude Perera',
+            'contact_no' => '+94 77 999 0000',
+            'location' => 'Colombo',
+            'email' => 'jude@repflow.lk',
+            'credit_limit' => 100000,
+            'credit_balance' => 0,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        $product = Product::create([
+            'distributor_id' => $distributor->id,
+            'product_code' => 'EGB-01',
+            'name' => 'Elephant House EGB 500ml',
+            'wholesale_price' => 150,
+            'stock_quantity' => 50,
+        ]);
+
+        $myOrder = Order::create([
+            'distributor_id' => $distributor->id,
+            'shop_id' => $shop->id,
+            'sales_rep_id' => $rep1->id,
+            'payment_method' => Order::PAYMENT_COD,
+            'subtotal' => 3000,
+            'discount_total' => 0,
+            'total_amount' => 3000,
+            'status' => Order::STATUS_OUT_FOR_DELIVERY,
+            'invoice_number' => 'INV-REP-001',
+            'delivery_otp' => '948271',
+        ]);
+
+        $otherOrder = Order::create([
+            'distributor_id' => $distributor->id,
+            'shop_id' => $shop->id,
+            'sales_rep_id' => $rep2->id,
+            'payment_method' => Order::PAYMENT_COD,
+            'subtotal' => 1500,
+            'discount_total' => 0,
+            'total_amount' => 1500,
+            'status' => Order::STATUS_OUT_FOR_DELIVERY,
+            'invoice_number' => 'INV-REP-002',
+            'delivery_otp' => '112233',
+        ]);
+
+        // 1. Unified login routes Sales Rep directly to /distributor
+        $this->postJson('/login', [
+            'email' => 'nuwan@repflow.lk',
+            'password' => 'Rep@#2027',
+        ])->assertOk()->assertJsonPath('redirect_to', '/distributor');
+
+        // 2. Allowed sections load cleanly with Sales Rep branding and restricted sidebar
+        $this->get('/distributor')
+            ->assertOk()
+            ->assertSee('Sales Rep')
+            ->assertSee('Stock Management')
+            ->assertSee('Orders &amp; Payments', false)
+            ->assertDontSee('Product Management')
+            ->assertDontSee('Purchase Orders')
+            ->assertDontSee('Direct GRN')
+            ->assertDontSee('Sales Reps')
+            ->assertDontSee('Analytics');
+
+        $this->get('/distributor/stock')
+            ->assertOk()
+            ->assertSee('Elephant House EGB 500ml');
+
+        $this->get("/distributor/stock/{$product->id}")->assertOk();
+
+        $this->get('/distributor/orders')
+            ->assertOk()
+            ->assertSee($myOrder->order_number)
+            ->assertDontSee($otherOrder->order_number);
+
+        // OTP must stay hidden from Sales Rep on ViewOrder so Shop Owner provides it
+        $this->get("/distributor/orders/{$myOrder->id}")
+            ->assertOk()
+            ->assertSee($myOrder->order_number)
+            ->assertDontSee('948271');
+
+        // Sales Rep can view/print invoice for their assigned order, but not another rep's order
+        $this->get(route('distributor.orders.invoice', ['order' => $myOrder->id]))->assertOk();
+        $this->get(route('distributor.orders.invoice', ['order' => $otherOrder->id]))->assertForbidden();
+        $this->get("/distributor/orders/{$otherOrder->id}")->assertNotFound();
+
+        ShopPayment::create([
+            'distributor_id' => $distributor->id,
+            'shop_id' => $shop->id,
+            'order_id' => $myOrder->id,
+            'amount' => 3000,
+            'payment_method' => 'cash',
+            'status' => ShopPayment::STATUS_PENDING,
+        ]);
+
+        $this->get('/distributor/shop-payments')
+            ->assertOk()
+            ->assertSee('Approve Payment');
+
+        $this->get('/distributor/profile')
+            ->assertOk()
+            ->assertSee('Sales Rep Account Details')
+            ->assertSee('SR-001')
+            ->assertDontSee('Business Profile & Branding');
+
+        // 3. All Distributor-only sections & exports are strictly forbidden (403)
+        $blockedRoutes = [
+            '/distributor/suppliers',
+            '/distributor/measurements',
+            '/distributor/product-categories',
+            '/distributor/brands',
+            '/distributor/products',
+            '/distributor/purchase-orders',
+            '/distributor/direct-grn',
+            '/distributor/grns',
+            '/distributor/supplier-returns',
+            '/distributor/shop-returns',
+            '/distributor/sales-reps',
+            '/distributor/shops',
+            '/distributor/reports',
+            route('distributor.reports.export', ['type' => 'outstanding-credit']),
+        ];
+
+        foreach ($blockedRoutes as $blockedUrl) {
+            $this->get($blockedUrl)->assertForbidden();
+        }
     }
 }

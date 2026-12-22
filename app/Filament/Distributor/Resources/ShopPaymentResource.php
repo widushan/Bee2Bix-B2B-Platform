@@ -25,6 +25,8 @@ use UnitEnum;
 
 class ShopPaymentResource extends DistributorResourceBase
 {
+    protected static bool $allowSalesRep = true;
+
     protected static ?string $model = ShopPayment::class;
 
     protected static string | BackedEnum | null $navigationIcon = 'heroicon-o-banknotes';

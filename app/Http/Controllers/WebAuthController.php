@@ -68,6 +68,25 @@ class WebAuthController extends Controller
             }
         }
 
+        if ($user->isSalesRep()) {
+            $rep = $user->salesRep;
+            if (! $rep || ! $rep->is_active) {
+                return $this->failedLoginResponse(
+                    $request,
+                    'Your sales representative account is currently inactive. Please contact your distributor.',
+                    403,
+                );
+            }
+
+            if (! $rep->distributor || $rep->distributor->status !== Distributor::STATUS_ACTIVE) {
+                return $this->failedLoginResponse(
+                    $request,
+                    'Your distributor account is currently inactive. Please contact Bee2Bix administration.',
+                    403,
+                );
+            }
+        }
+
         Auth::login($user, (bool) ($credentials['remember'] ?? false));
         $request->session()->regenerate();
 

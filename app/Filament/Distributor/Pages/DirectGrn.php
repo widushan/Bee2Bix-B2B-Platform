@@ -40,6 +40,11 @@ class DirectGrn extends Page implements HasSchemas
 
     protected string $view = 'filament.distributor.pages.direct-grn';
 
+    public static function canAccess(): bool
+    {
+        return DistributorContext::isDistributorOwner();
+    }
+
     /** @var array<string, mixed> | null */
     public ?array $data = [];
 

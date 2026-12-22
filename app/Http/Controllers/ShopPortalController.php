@@ -10,17 +10,23 @@ use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\Shop;
 use App\Models\ShopPayment;
+use App\Models\ShopProduct;
 use App\Models\ShopReturn;
+use App\Models\ShopStockBatch;
+use App\Models\ShopStockMovement;
 use App\Models\User;
 use App\Services\InventoryService;
+use App\Services\ShopInventoryService;
 use App\Support\Bee2BixConstants;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use RuntimeException;
 
 class ShopPortalController extends Controller
 {
@@ -156,6 +162,13 @@ class ShopPortalController extends Controller
             ->where('status', ShopPayment::STATUS_PENDING)
             ->count();
 
+        app(ShopInventoryService::class)->backfillDeliveredOrdersForUser($user);
+
+        $shopProducts = ShopProduct::where('user_id', $user->id)->get(['stock_quantity', 'low_stock_alert']);
+        $lowStockCount = $shopProducts->filter(
+            fn (ShopProduct $sp): bool => (float) $sp->stock_quantity <= (float) $sp->low_stock_alert
+        )->count();
+
         return response()->json([
             'ok' => true,
             'summary' => [
@@ -168,6 +181,9 @@ class ShopPortalController extends Controller
                 'total_credit_used' => (float) $shops->sum('credit_balance'),
                 'total_available_credit' => (float) $shops->sum(fn (Shop $s) => $s->available_credit),
                 'pending_payments_count' => $pendingPaymentsCount,
+                'shop_products_count' => $shopProducts->count(),
+                'low_stock_count' => $lowStockCount,
+                'total_shelf_units' => (float) $shopProducts->sum('stock_quantity'),
             ],
             'distributors' => $shops->map(fn (Shop $s) => $this->formatDistributorCard($s))->values()->all(),
             'deliveries_today' => $outForDelivery->map(fn (Order $o) => $this->formatOrder($o))->values()->all(),
@@ -623,5 +639,336 @@ class ShopPortalController extends Controller
             'ok' => true,
             'message' => "Return request {$return->return_no} submitted for distributor review.",
         ], 201);
+    }
+
+    public function profile(Request $request): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+        $shops = $this->getUserShops($user);
+        $primaryShop = $shops->first();
+
+        return response()->json([
+            'ok' => true,
+            'profile' => [
+                'name' => $user->name,
+                'email' => $user->email,
+                'phone' => $user->phone,
+                'avatar_url' => $this->publicUrl($user->avatar),
+                'shop_name' => $primaryShop?->shop_name ?? $user->name,
+                'shop_logo_url' => $this->publicUrl($primaryShop?->shop_logo),
+                'owner_name' => $primaryShop?->owner_name ?? $user->name,
+                'contact_no' => $primaryShop?->contact_no ?? ($user->phone ?? ''),
+                'location' => $primaryShop?->location ?? '',
+            ],
+            'distributors' => $shops->map(fn (Shop $s) => $this->formatDistributorCard($s))->values()->all(),
+        ]);
+    }
+
+    public function updateProfile(Request $request): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+
+        $validated = $request->validate([
+            'shop_name' => ['required', 'string', 'min:2', 'max:120'],
+            'owner_name' => ['required', 'string', 'min:2', 'max:100'],
+            'contact_no' => ['required', 'string', 'min:7', 'max:30'],
+            'location' => ['required', 'string', 'min:3', 'max:255'],
+            'email' => ['required', 'email', 'max:120', Rule::unique('users', 'email')->ignore($user->id)],
+            'shop_logo' => ['nullable', 'file', 'max:1023', 'mimetypes:image/png,image/jpeg,image/webp,image/svg+xml'],
+        ], [
+            'shop_logo.max' => 'Shop logo must be smaller than 1 MB.',
+        ]);
+
+        $newEmail = strtolower(trim($validated['email']));
+        $logoPath = null;
+
+        if ($request->hasFile('shop_logo') && $request->file('shop_logo')->isValid()) {
+            $logoPath = $request->file('shop_logo')->store('shop-logos', 'public');
+        }
+
+        DB::transaction(function () use ($user, $validated, $newEmail, $logoPath): void {
+            $oldEmail = strtolower($user->email);
+
+            $user->update([
+                'name' => trim($validated['owner_name']),
+                'email' => $newEmail,
+                'phone' => trim($validated['contact_no']),
+            ]);
+
+            $shopUpdates = [
+                'shop_name' => trim($validated['shop_name']),
+                'owner_name' => trim($validated['owner_name']),
+                'contact_no' => trim($validated['contact_no']),
+                'location' => trim($validated['location']),
+                'email' => $newEmail,
+            ];
+
+            if ($logoPath !== null) {
+                $shopUpdates['shop_logo'] = $logoPath;
+            }
+
+            Shop::where('user_id', $user->id)
+                ->orWhere('email', $oldEmail)
+                ->update($shopUpdates);
+        });
+
+        $user->refresh();
+        $primaryShop = $this->getUserShops($user)->first();
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Shop profile updated successfully!',
+            'profile' => [
+                'name' => $user->name,
+                'email' => $user->email,
+                'phone' => $user->phone,
+                'avatar_url' => $this->publicUrl($user->avatar),
+                'shop_name' => $primaryShop?->shop_name ?? $user->name,
+                'shop_logo_url' => $this->publicUrl($primaryShop?->shop_logo),
+                'owner_name' => $primaryShop?->owner_name ?? $user->name,
+                'contact_no' => $primaryShop?->contact_no ?? ($user->phone ?? ''),
+                'location' => $primaryShop?->location ?? '',
+            ],
+        ]);
+    }
+
+    public function updatePassword(Request $request): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+
+        $validated = $request->validate([
+            'current_password' => ['required', 'string'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        if (! Hash::check($validated['current_password'], $user->password)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Your current password is incorrect.',
+            ], 422);
+        }
+
+        $user->update([
+            'password' => Hash::make($validated['password']),
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Your password has been updated successfully!',
+        ]);
+    }
+
+    public function stock(Request $request): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+
+        app(ShopInventoryService::class)->backfillDeliveredOrdersForUser($user);
+
+        $approvedDistributorIds = $this->getUserShops($user)
+            ->where('status', Shop::STATUS_APPROVED)
+            ->pluck('distributor_id')
+            ->all();
+
+        $shopProducts = ShopProduct::where('user_id', $user->id)
+            ->with([
+                'links.distributor',
+                'links.distributorProduct',
+                'batches' => fn ($q) => $q->orderByDesc('received_date')->orderByDesc('id'),
+                'movements' => fn ($q) => $q->latest()->limit(15),
+            ])
+            ->orderBy('name')
+            ->get();
+
+        $formatted = $shopProducts->map(function (ShopProduct $sp) use ($approvedDistributorIds): array {
+            $stockQty = (float) $sp->stock_quantity;
+            $lastCost = (float) $sp->last_buying_cost;
+            $retailPrice = (float) $sp->retail_price;
+            $lowAlert = (float) $sp->low_stock_alert;
+
+            $stockValueCost = (float) $sp->batches->sum(
+                fn (ShopStockBatch $b) => (float) $b->remaining_quantity * (float) $b->unit_cost
+            );
+
+            $linkedDistributors = $sp->links
+                ->filter(fn ($link) => $link->distributor !== null)
+                ->map(function ($link) use ($approvedDistributorIds): array {
+                    $dp = $link->distributorProduct;
+
+                    return [
+                        'distributor_id' => $link->distributor_id,
+                        'distributor_name' => $link->distributor->business_name,
+                        'distributor_product_id' => $link->distributor_product_id,
+                        'distributor_product_name' => $dp?->name ?? '',
+                        'wholesale_price' => $dp ? $dp->net_wholesale_price : 0.0,
+                        'distributor_stock' => $dp ? (float) $dp->stock_quantity : 0.0,
+                        'can_order' => in_array($link->distributor_id, $approvedDistributorIds, true),
+                    ];
+                })
+                ->sortBy(fn (array $d) => $d['wholesale_price'] > 0 ? $d['wholesale_price'] : PHP_FLOAT_MAX)
+                ->values()
+                ->all();
+
+            return [
+                'id' => $sp->id,
+                'name' => $sp->name,
+                'barcode' => $sp->barcode,
+                'category_name' => $sp->category_name ?: 'General',
+                'brand_name' => $sp->brand_name,
+                'size_with_dimension' => $sp->size_with_dimension ?: '',
+                'image' => $this->publicUrl($sp->image),
+                'stock_quantity' => $stockQty,
+                'last_buying_cost' => $lastCost,
+                'retail_price' => $retailPrice,
+                'profit_per_unit' => $retailPrice > 0 ? round($retailPrice - $lastCost, 2) : null,
+                'low_stock_alert' => $lowAlert,
+                'is_low_stock' => $stockQty <= $lowAlert,
+                'stock_value_cost' => round($stockValueCost, 2),
+                'notes' => $sp->notes,
+                'linked_distributors' => $linkedDistributors,
+                'batches' => $sp->batches->map(fn (ShopStockBatch $b) => [
+                    'id' => $b->id,
+                    'order_number' => $b->order_number ?: 'MANUAL',
+                    'distributor_name' => $b->distributor_name ?: 'Manual Entry',
+                    'received_quantity' => (float) $b->received_quantity,
+                    'remaining_quantity' => (float) $b->remaining_quantity,
+                    'unit_cost' => (float) $b->unit_cost,
+                    'received_date' => $b->received_date?->format('M d, Y'),
+                    'expiry_date' => $b->expiry_date?->format('M d, Y'),
+                ])->values()->all(),
+                'recent_movements' => $sp->movements->map(fn (ShopStockMovement $m) => [
+                    'id' => $m->id,
+                    'type' => $m->type,
+                    'quantity_change' => (float) $m->quantity_change,
+                    'unit_price' => (float) $m->unit_price,
+                    'reference' => $m->reference,
+                    'notes' => $m->notes,
+                    'created_at' => $m->created_at?->format('M d, Y h:i A'),
+                ])->values()->all(),
+            ];
+        })->values();
+
+        return response()->json([
+            'ok' => true,
+            'summary' => [
+                'total_products' => $formatted->count(),
+                'total_units' => round((float) $formatted->sum('stock_quantity'), 2),
+                'stock_value_cost' => round((float) $formatted->sum('stock_value_cost'), 2),
+                'low_stock_count' => $formatted->where('is_low_stock', true)->count(),
+                'multi_distributor_count' => $formatted->filter(
+                    fn (array $p) => count($p['linked_distributors']) > 1
+                )->count(),
+            ],
+            'products' => $formatted->all(),
+        ]);
+    }
+
+    public function updateStockProduct(Request $request, ShopProduct $shopProduct): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+        abort_unless($shopProduct->user_id === $user->id, 403);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'min:2', 'max:255'],
+            'barcode' => [
+                'nullable',
+                'string',
+                'max:100',
+                Rule::unique('shop_products', 'barcode')
+                    ->where(fn ($q) => $q->where('user_id', $user->id))
+                    ->ignore($shopProduct->id),
+            ],
+            'retail_price' => ['required', 'numeric', 'min:0'],
+            'low_stock_alert' => ['required', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $barcode = filled($validated['barcode'] ?? null) ? trim((string) $validated['barcode']) : null;
+
+        $shopProduct->update([
+            'name' => trim($validated['name']),
+            'barcode' => $barcode,
+            'retail_price' => round((float) $validated['retail_price'], 2),
+            'low_stock_alert' => round((float) $validated['low_stock_alert'], 2),
+            'notes' => $validated['notes'] ?? null,
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'message' => "Updated \"{$shopProduct->name}\" settings.",
+        ]);
+    }
+
+    public function recordStockMovement(Request $request, ShopProduct $shopProduct): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+        abort_unless($shopProduct->user_id === $user->id, 403);
+
+        $validated = $request->validate([
+            'type' => ['required', Rule::in([
+                ShopStockMovement::TYPE_SALE,
+                ShopStockMovement::TYPE_DAMAGE,
+                ShopStockMovement::TYPE_STOCK_IN,
+                ShopStockMovement::TYPE_ADJUSTMENT,
+            ])],
+            'quantity' => ['required', 'numeric', 'min:0.01'],
+            'unit_price' => ['nullable', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        try {
+            app(ShopInventoryService::class)->recordMovement(
+                $shopProduct,
+                $validated['type'],
+                (float) $validated['quantity'],
+                isset($validated['unit_price']) && $validated['unit_price'] !== ''
+                    ? (float) $validated['unit_price']
+                    : null,
+                $validated['notes'] ?? null,
+            );
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Shop stock updated successfully!',
+        ]);
+    }
+
+    public function mergeStockProducts(Request $request): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+
+        $validated = $request->validate([
+            'source_product_id' => ['required', 'integer', 'different:target_product_id'],
+            'target_product_id' => ['required', 'integer'],
+        ]);
+
+        $source = ShopProduct::where('user_id', $user->id)->find($validated['source_product_id']);
+        $target = ShopProduct::where('user_id', $user->id)->find($validated['target_product_id']);
+
+        if (! $source || ! $target) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Both selected products must belong to your shop inventory.',
+            ], 404);
+        }
+
+        try {
+            $merged = app(ShopInventoryService::class)->mergeProducts($source, $target);
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => "Products merged into \"{$merged->name}\"! Future deliveries from both distributors will now auto-combine here.",
+        ]);
     }
 }

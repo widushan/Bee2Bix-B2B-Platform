@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Distributor\Pages\DistributorProfile;
 use App\Filament\Distributor\Widgets\DistributorStatsOverview;
 use App\Filament\Distributor\Widgets\RecentDistributorOrders;
 use App\Http\Middleware\FilamentAuthenticate;
@@ -32,6 +33,7 @@ class DistributorPanelProvider extends PanelProvider
         return $panel
             ->id('distributor')
             ->path('distributor')
+            ->profile(DistributorProfile::class, isSimple: false)
             ->brandName('Bee2Bix')
             ->brandLogo(asset('images/bee2bix-logo.png'))
             ->brandLogoHeight('2.5rem')

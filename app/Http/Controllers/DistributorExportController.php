@@ -22,6 +22,11 @@ class DistributorExportController extends Controller
 
         abort_unless($distributor && $order->distributor_id === $distributor->id, 403);
 
+        if (DistributorContext::isSalesRep()) {
+            $repId = DistributorContext::currentSalesRep()?->id;
+            abort_unless($repId && $order->sales_rep_id === $repId, 403);
+        }
+
         $order->load(['shop', 'salesRep', 'items.product.measurement', 'distributor']);
 
         return view('distributor.invoice', [
@@ -32,6 +37,8 @@ class DistributorExportController extends Controller
 
     public function grnPdf(Request $request, Grn $grn, string $mode = 'stream'): Response
     {
+        abort_unless(DistributorContext::isDistributorOwner(), 403);
+
         $distributor = DistributorContext::current();
 
         abort_unless($distributor && $grn->distributor_id === $distributor->id, 403);
@@ -114,6 +121,8 @@ class DistributorExportController extends Controller
 
     public function exportReport(Request $request, string $type): StreamedResponse
     {
+        abort_unless(DistributorContext::isDistributorOwner(), 403);
+
         $distributor = DistributorContext::current();
         abort_unless($distributor !== null, 403);
 

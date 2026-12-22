@@ -148,22 +148,24 @@ class GrnResource extends DistributorResourceBase
             ->minItems(1)
             ->columns(12)
             ->schema([
+                Hidden::make('product_name'),
+
                 TextInput::make('barcode')
                     ->label('Barcode')
                     ->placeholder('Barcode')
                     ->live(onBlur: true)
                     ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByBarcode($state, $set))
-                    ->columnSpan(4),
+                    ->columnSpan(3),
 
                 TextInput::make('product_code')
                     ->label('Product Code')
                     ->placeholder('Product Code')
                     ->live(onBlur: true)
                     ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByProductCode($state, $set))
-                    ->columnSpan(4),
+                    ->columnSpan(3),
 
                 Select::make('product_id')
-                    ->label('Product')
+                    ->label('Product Name')
                     ->options(fn () => Product::forCurrentDistributor()
                         ->orderBy('name')
                         ->get()
@@ -174,27 +176,21 @@ class GrnResource extends DistributorResourceBase
                     ->required()
                     ->live()
                     ->afterStateUpdated(fn ($state, Set $set) => ProductLookupHelper::fillByProductId($state, $set))
-                    ->columnSpan(4),
-
-                TextInput::make('product_name')
-                    ->label('Product Name')
-                    ->required()
-                    ->readOnly()
-                    ->columnSpan(5),
+                    ->columnSpan(6),
 
                 TextInput::make('product_size')
                     ->label('Product Size')
                     ->readOnly()
-                    ->columnSpan(2),
+                    ->columnSpan(4),
 
                 TextInput::make('measurement_label')
                     ->label('Dimension')
                     ->readOnly()
-                    ->columnSpan(2),
+                    ->columnSpan(4),
 
                 DatePicker::make('expiry_date')
                     ->label('Expiry Date')
-                    ->columnSpan(3),
+                    ->columnSpan(4),
 
                 Select::make('packaging_type')
                     ->label('Order Unit / Packaging')
@@ -214,9 +210,15 @@ class GrnResource extends DistributorResourceBase
                     ->columnSpan(3),
 
                 TextInput::make('pack_quantity')
-                    ->label(fn (Get $get): string => match ($get('packaging_type')) {
-                        'unit', null => 'Qty (Units)',
-                        default => 'Qty (' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Packs') . 's)',
+                    ->label(function (Get $get): string {
+                        $type = $get('packaging_type');
+                        if (! $type || $type === 'unit') {
+                            return 'Qty (Units)';
+                        }
+                        $label = Bee2BixConstants::PACKAGING_TYPES[$type] ?? 'Pack';
+                        $plural = preg_match('/(s|x|ch|sh)$/i', $label) ? "{$label}es" : "{$label}s";
+
+                        return "Qty ({$plural})";
                     })
                     ->numeric()
                     ->minValue(0.01)

@@ -1,6 +1,12 @@
 @php
     $distributor = \App\Support\DistributorContext::current();
+    $isSalesRep = \App\Support\DistributorContext::isSalesRep();
+    $salesRep = \App\Support\DistributorContext::currentSalesRep();
     $name = $distributor?->business_name ?? 'Distributor Portal';
+    $badgeText = $isSalesRep ? 'Sales Rep' : 'Distributor';
+    $tooltip = $isSalesRep && $salesRep
+        ? "{$name} — Sales Rep ({$salesRep->name})"
+        : "{$name} — Distributor";
     $logoPath = $distributor?->business_logo;
     $logoUrl = (filled($logoPath) && \Illuminate\Support\Facades\Storage::disk('public')->exists($logoPath))
         ? \Illuminate\Support\Facades\Storage::disk('public')->url($logoPath)
@@ -93,7 +99,7 @@
     }
 </style>
 
-<div class="bee-topbar-center" title="{{ $name }} — Distributor">
+<div class="bee-topbar-center" title="{{ $tooltip }}">
     @if ($logoUrl)
         <img src="{{ $logoUrl }}" alt="{{ $name }}" class="bee-topbar-center-logo" />
     @else
@@ -101,5 +107,5 @@
     @endif
 
     <span class="bee-topbar-center-name">{{ $name }}</span>
-    <span class="bee-topbar-center-badge">Distributor</span>
+    <span class="bee-topbar-center-badge">{{ $badgeText }}</span>
 </div>

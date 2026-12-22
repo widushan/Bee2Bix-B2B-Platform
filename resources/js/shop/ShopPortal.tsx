@@ -4,13 +4,17 @@ import {
     AlertTriangle,
     ArrowRight,
     Banknote,
+    Boxes,
     Building2,
     CheckCircle2,
     ClipboardList,
     CreditCard,
+    Eye,
+    EyeOff,
     ImagePlus,
     LayoutDashboard,
     Loader2,
+    Lock,
     LogOut,
     MapPin,
     Menu,
@@ -21,12 +25,14 @@ import {
     Printer,
     RefreshCw,
     RotateCcw,
+    Save,
     Search,
     ShoppingBag,
     ShoppingCart,
     Store,
     Trash2,
     Truck,
+    User,
     X,
 } from 'lucide-react';
 import {
@@ -40,17 +46,22 @@ import {
     ShopOrder,
     ShopPaymentRecord,
     ShopReturnRecord,
+    ShopStockProduct,
+    ShopStockSummary,
     formatLkr,
     formatQty,
 } from './types';
+import { ShopStockTab } from './ShopStockTab';
 
 type ShopTab =
     | 'dashboard'
     | 'distributors'
     | 'catalog'
+    | 'stock'
     | 'orders'
     | 'payments'
-    | 'returns';
+    | 'returns'
+    | 'profile';
 
 interface ShopPortalProps {
     user: ShopAuthUser;
@@ -67,6 +78,31 @@ const ORDER_STEPS = [
 
 function getStepIndex(status: ShopOrder['status']): number {
     return ORDER_STEPS.findIndex((s) => s.key === status);
+}
+
+function hasProductPack(product: CatalogProduct): boolean {
+    return product.selling_packaging_type !== 'unit' && product.items_per_pack > 1;
+}
+
+function pluralizeLabel(label: string, count: number): string {
+    if (count === 1) return label;
+    if (/(s|x|ch|sh)$/i.test(label)) return `${label}es`;
+    return `${label}s`;
+}
+
+function formatCartBreakdown(
+    product: CatalogProduct,
+    units: number,
+    packs: number
+): string {
+    const parts: string[] = [];
+    if (packs > 0 && hasProductPack(product)) {
+        parts.push(`${formatQty(packs)} ${pluralizeLabel(product.packaging_label, packs)}`);
+    }
+    if (units > 0) {
+        parts.push(`${formatQty(units)} ${units === 1 ? 'Unit' : 'Units'}`);
+    }
+    return parts.join(' + ');
 }
 
 function statusBadgeClass(status: string): string {
@@ -92,6 +128,23 @@ function statusBadgeClass(status: string): string {
 export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
     const [activeTab, setActiveTab] = useState<ShopTab>('dashboard');
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+    const [profileUser, setProfileUser] = useState<ShopAuthUser>(user);
+
+    // Profile tab state
+    const [profShopName, setProfShopName] = useState(user.shopName || user.name || '');
+    const [profOwnerName, setProfOwnerName] = useState(user.ownerName || user.name || '');
+    const [profContactNo, setProfContactNo] = useState(user.contactNo || '');
+    const [profLocation, setProfLocation] = useState(user.location || '');
+    const [profEmail, setProfEmail] = useState(user.email || '');
+    const [profLogoFile, setProfLogoFile] = useState<File | null>(null);
+    const [profLogoPreview, setProfLogoPreview] = useState<string | null>(user.shopLogo || null);
+    const [savingProfile, setSavingProfile] = useState(false);
+
+    const [currentPassword, setCurrentPassword] = useState('');
+    const [newPassword, setNewPassword] = useState('');
+    const [confirmPassword, setConfirmPassword] = useState('');
+    const [showNewPass, setShowNewPass] = useState(false);
+    const [savingPassword, setSavingPassword] = useState(false);
 
     // Core data
     const [loadingOverview, setLoadingOverview] = useState(true);
@@ -120,6 +173,9 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
     const [cartOpen, setCartOpen] = useState(false);
     const [cartDistributorId, setCartDistributorId] = useState<number | null>(null);
     const [cartItems, setCartItems] = useState<CartItem[]>([]);
+    const [productQtyDrafts, setProductQtyDrafts] = useState<
+        Record<number, { units: number; packs: number }>
+    >({});
     const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<'cod' | 'credit'>('cod');
     const [checkoutNotes, setCheckoutNotes] = useState('');
     const [placingOrder, setPlacingOrder] = useState(false);
@@ -153,6 +209,11 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
     const [retCondition, setRetCondition] = useState<'resellable' | 'damaged' | 'expired'>('damaged');
     const [retReason, setRetReason] = useState<string>('');
     const [submittingReturn, setSubmittingReturn] = useState(false);
+
+    // My Stock (Shop Inventory) tab
+    const [stockLoading, setStockLoading] = useState(false);
+    const [stockSummary, setStockSummary] = useState<ShopStockSummary | null>(null);
+    const [stockProducts, setStockProducts] = useState<ShopStockProduct[]>([]);
 
     const showToast = useCallback((type: 'success' | 'error', text: string) => {
         setToast({ type, text });
@@ -271,6 +332,47 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         }
     }, [showToast]);
 
+    const loadStock = useCallback(async () => {
+        setStockLoading(true);
+        try {
+            const { data } = await axios.get('/shop/api/stock');
+            if (data?.ok) {
+                setStockSummary(data.summary || null);
+                setStockProducts(data.products || []);
+            }
+        } catch {
+            showToast('error', 'Unable to load your shop stock.');
+        } finally {
+            setStockLoading(false);
+        }
+    }, [showToast]);
+
+    const loadProfile = useCallback(async () => {
+        try {
+            const { data } = await axios.get('/shop/api/profile');
+            if (data?.ok && data.profile) {
+                setProfShopName(data.profile.shop_name || '');
+                setProfOwnerName(data.profile.owner_name || '');
+                setProfContactNo(data.profile.contact_no || '');
+                setProfLocation(data.profile.location || '');
+                setProfEmail(data.profile.email || '');
+                setProfLogoPreview(data.profile.shop_logo_url || null);
+                setProfileUser((prev) => ({
+                    ...prev,
+                    name: data.profile.name,
+                    email: data.profile.email,
+                    shopName: data.profile.shop_name,
+                    shopLogo: data.profile.shop_logo_url,
+                    ownerName: data.profile.owner_name,
+                    contactNo: data.profile.contact_no,
+                    location: data.profile.location,
+                }));
+            }
+        } catch {
+            showToast('error', 'Unable to load shop profile.');
+        }
+    }, [showToast]);
+
     useEffect(() => {
         loadOverview();
     }, [loadOverview]);
@@ -278,6 +380,8 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
     useEffect(() => {
         if (activeTab === 'catalog' && selectedDistributorId) {
             loadCatalog(selectedDistributorId);
+        } else if (activeTab === 'stock') {
+            loadStock();
         } else if (activeTab === 'orders') {
             loadOrders(orderStatusFilter);
         } else if (activeTab === 'payments') {
@@ -285,8 +389,10 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
             loadOrders('all');
         } else if (activeTab === 'returns') {
             loadReturns();
+        } else if (activeTab === 'profile') {
+            loadProfile();
         }
-    }, [activeTab, selectedDistributorId, orderStatusFilter, loadCatalog, loadOrders, loadPayments, loadReturns]);
+    }, [activeTab, selectedDistributorId, orderStatusFilter, loadCatalog, loadStock, loadOrders, loadPayments, loadReturns, loadProfile]);
 
     useEffect(() => {
         if (activeTab === 'returns' && retDistributorId) {
@@ -315,16 +421,73 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         setMobileMenuOpen(false);
     };
 
-    const addToCart = (product: CatalogProduct, addQty: number) => {
+    const getProductDraft = (productId: number) =>
+        productQtyDrafts[productId] ?? { units: 0, packs: 0 };
+
+    const setProductDraft = (
+        productId: number,
+        field: 'units' | 'packs',
+        rawValue: number
+    ) => {
+        const cleanVal = Math.max(0, Math.floor(Number.isFinite(rawValue) ? rawValue : 0));
+        setProductQtyDrafts((prev) => {
+            const current = prev[productId] ?? { units: 0, packs: 0 };
+            return {
+                ...prev,
+                [productId]: {
+                    ...current,
+                    [field]: cleanVal,
+                },
+            };
+        });
+    };
+
+    const addToCart = (product: CatalogProduct, addUnits: number, addPacks = 0) => {
         if (!catalogDistributor) return;
         const distId = catalogDistributor.distributor_id;
+        const cleanUnits = Math.max(0, Math.floor(addUnits));
+        const cleanPacks = hasProductPack(product) ? Math.max(0, Math.floor(addPacks)) : 0;
+        const packSize = hasProductPack(product) ? product.items_per_pack : 1;
+        const addTotalQty = cleanUnits + cleanPacks * packSize;
 
-        if (cartDistributorId && cartDistributorId !== distId && cartItems.length > 0) {
-            setCartItems([{ product, quantity: Math.min(addQty, product.stock_quantity) }]);
+        if (addTotalQty <= 0) {
+            showToast('error', 'Please enter units or packaging quantity to add.');
+            return;
+        }
+
+        const isSwitchingDistributor =
+            cartDistributorId !== null && cartDistributorId !== distId && cartItems.length > 0;
+        const existingInCart = isSwitchingDistributor
+            ? undefined
+            : cartItems.find((i) => i.product.id === product.id);
+        const alreadyQty = existingInCart ? existingInCart.quantity : 0;
+
+        if (alreadyQty + addTotalQty > product.stock_quantity) {
+            const remaining = Math.max(0, product.stock_quantity - alreadyQty);
+            showToast(
+                'error',
+                `Only ${formatQty(remaining)} unit(s) of ${product.name} remaining in stock.`
+            );
+            return;
+        }
+
+        if (isSwitchingDistributor) {
+            setCartItems([
+                {
+                    product,
+                    units: cleanUnits,
+                    packs: cleanPacks,
+                    quantity: addTotalQty,
+                },
+            ]);
             setCartDistributorId(distId);
+            setProductQtyDrafts((prev) => ({
+                ...prev,
+                [product.id]: { units: 0, packs: 0 },
+            }));
             showToast(
                 'success',
-                `Started a new cart for ${catalogDistributor.business_name}.`
+                `Started a new cart for ${catalogDistributor.business_name} with ${formatCartBreakdown(product, cleanUnits, cleanPacks)} (${formatQty(addTotalQty)} units).`
             );
             return;
         }
@@ -333,34 +496,81 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         setCartItems((prev) => {
             const existing = prev.find((i) => i.product.id === product.id);
             if (existing) {
-                const nextQty = Math.min(
-                    existing.quantity + addQty,
-                    product.stock_quantity
-                );
+                const nextUnits = existing.units + cleanUnits;
+                const nextPacks = existing.packs + cleanPacks;
+                const nextQty = nextUnits + nextPacks * packSize;
                 return prev.map((i) =>
-                    i.product.id === product.id ? { ...i, quantity: nextQty } : i
+                    i.product.id === product.id
+                        ? { ...i, units: nextUnits, packs: nextPacks, quantity: nextQty }
+                        : i
                 );
             }
             return [
                 ...prev,
-                { product, quantity: Math.min(addQty, product.stock_quantity) },
+                {
+                    product,
+                    units: cleanUnits,
+                    packs: cleanPacks,
+                    quantity: addTotalQty,
+                },
             ];
         });
-        showToast('success', `Added ${product.name} to cart.`);
+
+        setProductQtyDrafts((prev) => ({
+            ...prev,
+            [product.id]: { units: 0, packs: 0 },
+        }));
+
+        showToast(
+            'success',
+            `Added ${formatCartBreakdown(product, cleanUnits, cleanPacks)} (${formatQty(addTotalQty)} units) of ${product.name} to cart.`
+        );
     };
 
-    const updateCartQty = (productId: number, nextQty: number) => {
-        if (nextQty <= 0) {
-            setCartItems((prev) => prev.filter((i) => i.product.id !== productId));
-            return;
-        }
-        setCartItems((prev) =>
-            prev.map((i) =>
+    const removeCartItem = (productId: number) => {
+        setCartItems((prev) => prev.filter((i) => i.product.id !== productId));
+    };
+
+    const updateCartBreakdown = (
+        productId: number,
+        nextUnitsRaw: number,
+        nextPacksRaw: number
+    ) => {
+        setCartItems((prev) => {
+            const item = prev.find((i) => i.product.id === productId);
+            if (!item) return prev;
+
+            const hasPack = hasProductPack(item.product);
+            const packSize = hasPack ? item.product.items_per_pack : 1;
+            const maxStock = item.product.stock_quantity;
+
+            let nextPacks = hasPack
+                ? Math.max(0, Math.floor(Number.isFinite(nextPacksRaw) ? nextPacksRaw : 0))
+                : 0;
+            let nextUnits = Math.max(
+                0,
+                Math.floor(Number.isFinite(nextUnitsRaw) ? nextUnitsRaw : 0)
+            );
+
+            if (nextPacks * packSize > maxStock) {
+                nextPacks = Math.floor(maxStock / packSize);
+            }
+            const remainingForUnits = Math.max(0, maxStock - nextPacks * packSize);
+            if (nextUnits > remainingForUnits) {
+                nextUnits = Math.floor(remainingForUnits);
+            }
+
+            const totalQty = nextUnits + nextPacks * packSize;
+            if (totalQty <= 0) {
+                return prev.filter((i) => i.product.id !== productId);
+            }
+
+            return prev.map((i) =>
                 i.product.id === productId
-                    ? { ...i, quantity: Math.min(nextQty, i.product.stock_quantity) }
+                    ? { ...i, units: nextUnits, packs: nextPacks, quantity: totalQty }
                     : i
-            )
-        );
+            );
+        });
     };
 
     const handleReorder = async (order: ShopOrder) => {
@@ -382,9 +592,15 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                 for (const item of order.items) {
                     const match = products.find((p) => p.id === item.product_id);
                     if (match && match.stock_quantity > 0) {
+                        const qty = Math.min(item.quantity, match.stock_quantity);
+                        const hasPack = hasProductPack(match);
+                        const packs = hasPack ? Math.floor(qty / match.items_per_pack) : 0;
+                        const units = hasPack ? qty - packs * match.items_per_pack : qty;
                         newCart.push({
                             product: match,
-                            quantity: Math.min(item.quantity, match.stock_quantity),
+                            units,
+                            packs,
+                            quantity: qty,
                         });
                     }
                 }
@@ -566,6 +782,89 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         }
     };
 
+    const handleSaveProfile = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (savingProfile) return;
+
+        setSavingProfile(true);
+        try {
+            const formData = new FormData();
+            formData.append('shop_name', profShopName.trim());
+            formData.append('owner_name', profOwnerName.trim());
+            formData.append('contact_no', profContactNo.trim());
+            formData.append('location', profLocation.trim());
+            formData.append('email', profEmail.trim());
+            if (profLogoFile) {
+                formData.append('shop_logo', profLogoFile);
+            }
+
+            const { data } = await axios.post('/shop/api/profile', formData);
+            if (data?.ok && data.profile) {
+                setProfLogoFile(null);
+                setProfLogoPreview(data.profile.shop_logo_url || null);
+                setProfileUser((prev) => ({
+                    ...prev,
+                    name: data.profile.name,
+                    email: data.profile.email,
+                    shopName: data.profile.shop_name,
+                    shopLogo: data.profile.shop_logo_url,
+                    ownerName: data.profile.owner_name,
+                    contactNo: data.profile.contact_no,
+                    location: data.profile.location,
+                }));
+                showToast('success', data.message || 'Shop profile updated!');
+            }
+        } catch (error) {
+            if (axios.isAxiosError(error)) {
+                const errorsObj = error.response?.data?.errors as Record<string, string[]> | undefined;
+                const firstFieldError = errorsObj ? Object.values(errorsObj)[0]?.[0] : undefined;
+                const msg =
+                    error.response?.data?.message ||
+                    firstFieldError ||
+                    'Could not update profile.';
+                showToast('error', String(msg));
+            }
+        } finally {
+            setSavingProfile(false);
+        }
+    };
+
+    const handleChangePassword = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (savingPassword) return;
+        if (newPassword !== confirmPassword) {
+            showToast('error', 'New password and confirmation do not match.');
+            return;
+        }
+
+        setSavingPassword(true);
+        try {
+            const { data } = await axios.post('/shop/api/profile/password', {
+                current_password: currentPassword,
+                password: newPassword,
+                password_confirmation: confirmPassword,
+            });
+            if (data?.ok) {
+                setCurrentPassword('');
+                setNewPassword('');
+                setConfirmPassword('');
+                showToast('success', data.message || 'Password updated successfully!');
+            }
+        } catch (error) {
+            if (axios.isAxiosError(error)) {
+                const errorsObj = error.response?.data?.errors as Record<string, string[]> | undefined;
+                const firstFieldError = errorsObj ? Object.values(errorsObj)[0]?.[0] : undefined;
+                const msg =
+                    error.response?.data?.message ||
+                    firstFieldError ||
+                    'Could not update password.';
+                showToast('error', String(msg));
+            }
+        } finally {
+            setSavingPassword(false);
+        }
+    };
+
     const filteredProducts = useMemo(() => {
         const q = catalogSearch.trim().toLowerCase();
         return catalogProducts.filter((p) => {
@@ -590,7 +889,7 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         [distributors]
     );
 
-    const shopDisplayName = user.shopName || user.name;
+    const shopDisplayName = profileUser.shopName || profileUser.name;
 
     const navGroups: Array<{
         title: string;
@@ -622,6 +921,17 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
             ],
         },
         {
+            title: 'Inventory',
+            items: [
+                {
+                    id: 'stock',
+                    label: 'My Stock',
+                    icon: Boxes,
+                    badge: summary?.low_stock_count || undefined,
+                },
+            ],
+        },
+        {
             title: 'Orders & Credit',
             items: [
                 {
@@ -641,6 +951,10 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                     icon: RotateCcw,
                 },
             ],
+        },
+        {
+            title: 'Account',
+            items: [{ id: 'profile', label: 'My Profile', icon: User }],
         },
     ];
 
@@ -719,11 +1033,16 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                         />
                     </div>
 
-                    {/* Center: Shop Logo + Shop Name + Shop Owner Badge */}
-                    <div className="pointer-events-auto absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 hidden sm:inline-flex items-center gap-2.5 rounded-full border border-[#DCE5EA] bg-[#F4F7F9] py-1 pl-1.5 pr-3">
-                        {user.shopLogo ? (
+                    {/* Center: Clickable Shop Logo + Shop Name + Shop Owner Badge */}
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab('profile')}
+                        title="Open Shop Owner Profile"
+                        className="pointer-events-auto absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 hidden sm:inline-flex items-center gap-2.5 rounded-full border border-[#DCE5EA] bg-[#F4F7F9] py-1 pl-1.5 pr-3 transition hover:border-honey hover:bg-white"
+                    >
+                        {profileUser.shopLogo ? (
                             <img
-                                src={user.shopLogo}
+                                src={profileUser.shopLogo}
                                 alt={shopDisplayName}
                                 className="h-7 w-7 rounded-full border border-[#DCE5EA] bg-white object-contain p-0.5"
                             />
@@ -738,7 +1057,7 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                         <span className="rounded-full bg-honey px-2.5 py-0.5 font-heading text-[10px] font-extrabold uppercase tracking-wider text-navy-dark">
                             Shop Owner
                         </span>
-                    </div>
+                    </button>
 
                     {/* Right: Cart Button + Sign Out */}
                     <div className="flex items-center gap-2.5">
@@ -801,12 +1120,16 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                 {/* Desktop Navy Left Sidebar */}
                 <aside className="hidden lg:flex lg:w-60 lg:shrink-0 lg:flex-col bg-navy border-r border-white/10">
                     {renderSidebarNav()}
-                    <div className="border-t border-white/10 p-4 text-[11px] text-light-grey/70">
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab('profile')}
+                        className="w-full border-t border-white/10 p-4 text-left text-[11px] text-light-grey/70 transition hover:bg-navy-light"
+                    >
                         <div className="font-heading font-bold text-white truncate">
-                            {user.ownerName || user.name}
+                            {profileUser.ownerName || profileUser.name}
                         </div>
-                        <div className="truncate">{user.email}</div>
-                    </div>
+                        <div className="truncate">{profileUser.email}</div>
+                    </button>
                 </aside>
 
                 {/* Mobile Slide-Over Sidebar */}
@@ -1317,14 +1640,23 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                 ) : (
                                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                                         {filteredProducts.map((product) => {
-                                            const inCart = cartItems.find(
-                                                (i) => i.product.id === product.id
-                                            );
+                                            const inCart =
+                                                cartDistributorId === catalogDistributor?.distributor_id
+                                                    ? cartItems.find((i) => i.product.id === product.id)
+                                                    : undefined;
                                             const outOfStock = product.stock_quantity <= 0;
-                                            const hasPack =
-                                                product.selling_packaging_type !== 'unit' &&
-                                                product.items_per_pack > 1 &&
-                                                product.pack_selling_price > 0;
+                                            const hasPack = hasProductPack(product);
+                                            const draft = getProductDraft(product.id);
+                                            const draftTotalUnits =
+                                                draft.units +
+                                                (hasPack ? draft.packs * product.items_per_pack : 0);
+                                            const remainingStock = Math.max(
+                                                0,
+                                                product.stock_quantity - (inCart?.quantity ?? 0)
+                                            );
+                                            const exceedsStock = draftTotalUnits > remainingStock;
+                                            const draftPreviewCost =
+                                                draftTotalUnits * product.net_wholesale_price;
 
                                             return (
                                                 <div
@@ -1389,8 +1721,13 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                                                 </div>
                                                                 {hasPack && (
                                                                     <div className="text-[11px] font-semibold text-honey-dark">
-                                                                        {formatLkr(product.pack_selling_price)} /{' '}
-                                                                        {product.packaging_label} (
+                                                                        {formatLkr(
+                                                                            product.pack_selling_price > 0
+                                                                                ? product.pack_selling_price
+                                                                                : product.net_wholesale_price *
+                                                                                      product.items_per_pack
+                                                                        )}{' '}
+                                                                        / {product.packaging_label} (
                                                                         {formatQty(product.items_per_pack)} units)
                                                                     </div>
                                                                 )}
@@ -1398,69 +1735,208 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                                         </div>
                                                     </div>
 
-                                                    <div className="border-t border-light-grey p-3 space-y-2">
-                                                        {inCart ? (
-                                                            <div className="flex items-center justify-between rounded-xl bg-light-grey/70 p-1">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() =>
-                                                                        updateCartQty(
-                                                                            product.id,
-                                                                            inCart.quantity - 1
-                                                                        )
-                                                                    }
-                                                                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-navy shadow-xs hover:bg-honey"
-                                                                >
-                                                                    <Minus className="h-3.5 w-3.5" />
-                                                                </button>
-                                                                <span className="font-heading text-xs font-extrabold text-navy">
-                                                                    {formatQty(inCart.quantity)} in Cart
+                                                    <div className="border-t border-light-grey bg-[#FAFBFD] p-3 space-y-2.5">
+                                                        {inCart && (
+                                                            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-2.5 py-1.5 text-[11px]">
+                                                                <span className="truncate font-semibold text-emerald-800">
+                                                                    In Cart:{' '}
+                                                                    <strong>
+                                                                        {formatCartBreakdown(
+                                                                            product,
+                                                                            inCart.units,
+                                                                            inCart.packs
+                                                                        )}
+                                                                    </strong>{' '}
+                                                                    ({formatQty(inCart.quantity)})
                                                                 </span>
                                                                 <button
                                                                     type="button"
-                                                                    onClick={() =>
-                                                                        updateCartQty(
-                                                                            product.id,
-                                                                            inCart.quantity + 1
-                                                                        )
-                                                                    }
-                                                                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-navy shadow-xs hover:bg-honey"
+                                                                    onClick={() => setCartOpen(true)}
+                                                                    className="shrink-0 font-heading font-bold text-navy underline hover:text-honey-dark"
                                                                 >
-                                                                    <Plus className="h-3.5 w-3.5" />
+                                                                    Edit
                                                                 </button>
                                                             </div>
-                                                        ) : (
-                                                            <div className="flex gap-2">
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={outOfStock}
-                                                                    onClick={() => addToCart(product, 1)}
-                                                                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-navy px-3 py-2 font-heading text-xs font-bold text-white transition hover:bg-navy-light disabled:cursor-not-allowed disabled:opacity-45"
-                                                                >
-                                                                    <Plus className="h-3.5 w-3.5 text-honey" />
-                                                                    <span>Add Unit</span>
-                                                                </button>
-                                                                {hasPack && (
+                                                        )}
+
+                                                        <div
+                                                            className={`grid gap-2 ${
+                                                                hasPack ? 'grid-cols-2' : 'grid-cols-1'
+                                                            }`}
+                                                        >
+                                                            {/* Single Units Selector */}
+                                                            <div>
+                                                                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-navy/70">
+                                                                    Units
+                                                                </label>
+                                                                <div className="flex items-center overflow-hidden rounded-xl border border-navy/15 bg-white">
                                                                     <button
                                                                         type="button"
-                                                                        disabled={
-                                                                            outOfStock ||
-                                                                            product.stock_quantity <
-                                                                                product.items_per_pack
-                                                                        }
+                                                                        disabled={outOfStock || draft.units <= 0}
                                                                         onClick={() =>
-                                                                            addToCart(
-                                                                                product,
-                                                                                product.items_per_pack
+                                                                            setProductDraft(
+                                                                                product.id,
+                                                                                'units',
+                                                                                draft.units - 1
                                                                             )
                                                                         }
-                                                                        className="inline-flex items-center justify-center gap-1 rounded-xl bg-honey px-2.5 py-2 font-heading text-[11px] font-extrabold text-navy-dark transition hover:bg-honey-light disabled:cursor-not-allowed disabled:opacity-45"
+                                                                        className="flex h-8 w-7 shrink-0 items-center justify-center text-navy hover:bg-light-grey disabled:opacity-35"
+                                                                        aria-label="Decrease units"
                                                                     >
-                                                                        <span>+1 {product.packaging_label}</span>
+                                                                        <Minus className="h-3 w-3" />
                                                                     </button>
+                                                                    <input
+                                                                        type="number"
+                                                                        min={0}
+                                                                        step={1}
+                                                                        disabled={outOfStock}
+                                                                        value={draft.units === 0 ? '' : draft.units}
+                                                                        placeholder="0"
+                                                                        onChange={(e) =>
+                                                                            setProductDraft(
+                                                                                product.id,
+                                                                                'units',
+                                                                                e.target.value === ''
+                                                                                    ? 0
+                                                                                    : Number(e.target.value)
+                                                                            )
+                                                                        }
+                                                                        className="h-8 w-full min-w-0 bg-transparent text-center font-heading text-xs font-extrabold text-navy outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                                                    />
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={outOfStock || remainingStock <= 0}
+                                                                        onClick={() =>
+                                                                            setProductDraft(
+                                                                                product.id,
+                                                                                'units',
+                                                                                draft.units + 1
+                                                                            )
+                                                                        }
+                                                                        className="flex h-8 w-7 shrink-0 items-center justify-center text-navy hover:bg-honey/40 disabled:opacity-35"
+                                                                        aria-label="Increase units"
+                                                                    >
+                                                                        <Plus className="h-3 w-3" />
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Packaging Type Selector (Case / Box / Bundle / Card...) */}
+                                                            {hasPack && (
+                                                                <div>
+                                                                    <label
+                                                                        className="mb-1 block truncate text-[10px] font-bold uppercase tracking-wide text-honey-dark"
+                                                                        title={`${product.packaging_label} (${formatQty(product.items_per_pack)} units each)`}
+                                                                    >
+                                                                        {pluralizeLabel(product.packaging_label, 2)} (×
+                                                                        {formatQty(product.items_per_pack)})
+                                                                    </label>
+                                                                    <div className="flex items-center overflow-hidden rounded-xl border border-honey/70 bg-amber-50/40">
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={outOfStock || draft.packs <= 0}
+                                                                            onClick={() =>
+                                                                                setProductDraft(
+                                                                                    product.id,
+                                                                                    'packs',
+                                                                                    draft.packs - 1
+                                                                                )
+                                                                            }
+                                                                            className="flex h-8 w-7 shrink-0 items-center justify-center text-navy hover:bg-honey/40 disabled:opacity-35"
+                                                                            aria-label={`Decrease ${product.packaging_label}`}
+                                                                        >
+                                                                            <Minus className="h-3 w-3" />
+                                                                        </button>
+                                                                        <input
+                                                                            type="number"
+                                                                            min={0}
+                                                                            step={1}
+                                                                            disabled={outOfStock}
+                                                                            value={draft.packs === 0 ? '' : draft.packs}
+                                                                            placeholder="0"
+                                                                            onChange={(e) =>
+                                                                                setProductDraft(
+                                                                                    product.id,
+                                                                                    'packs',
+                                                                                    e.target.value === ''
+                                                                                        ? 0
+                                                                                        : Number(e.target.value)
+                                                                                )
+                                                                            }
+                                                                            className="h-8 w-full min-w-0 bg-transparent text-center font-heading text-xs font-extrabold text-navy outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                                                        />
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={
+                                                                                outOfStock ||
+                                                                                remainingStock < product.items_per_pack
+                                                                            }
+                                                                            onClick={() =>
+                                                                                setProductDraft(
+                                                                                    product.id,
+                                                                                    'packs',
+                                                                                    draft.packs + 1
+                                                                                )
+                                                                            }
+                                                                            className="flex h-8 w-7 shrink-0 items-center justify-center text-navy hover:bg-honey/60 disabled:opacity-35"
+                                                                            aria-label={`Increase ${product.packaging_label}`}
+                                                                        >
+                                                                            <Plus className="h-3 w-3" />
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </div>
+
+                                                        {draftTotalUnits > 0 && (
+                                                            <div
+                                                                className={`flex items-center justify-between gap-1 rounded-lg px-2 py-1 text-[11px] ${
+                                                                    exceedsStock
+                                                                        ? 'bg-rose-50 text-rose-700 font-semibold'
+                                                                        : 'bg-navy/5 text-navy/80'
+                                                                }`}
+                                                            >
+                                                                {exceedsStock ? (
+                                                                    <span>
+                                                                        Max available: {formatQty(remainingStock)} units
+                                                                    </span>
+                                                                ) : (
+                                                                    <>
+                                                                        <span className="truncate font-medium">
+                                                                            {formatCartBreakdown(
+                                                                                product,
+                                                                                draft.units,
+                                                                                draft.packs
+                                                                            )}{' '}
+                                                                            = <strong>{formatQty(draftTotalUnits)}</strong>
+                                                                        </span>
+                                                                        <span className="shrink-0 font-heading font-bold text-navy">
+                                                                            {formatLkr(draftPreviewCost)}
+                                                                        </span>
+                                                                    </>
                                                                 )}
                                                             </div>
                                                         )}
+
+                                                        <button
+                                                            type="button"
+                                                            disabled={
+                                                                outOfStock ||
+                                                                draftTotalUnits <= 0 ||
+                                                                exceedsStock
+                                                            }
+                                                            onClick={() =>
+                                                                addToCart(product, draft.units, draft.packs)
+                                                            }
+                                                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-navy px-3 py-2 font-heading text-xs font-bold text-white transition hover:bg-navy-light disabled:cursor-not-allowed disabled:opacity-45"
+                                                        >
+                                                            <ShoppingCart className="h-3.5 w-3.5 text-honey" />
+                                                            <span>
+                                                                {draftTotalUnits > 0
+                                                                    ? `Add to Cart (${formatQty(draftTotalUnits)} units)`
+                                                                    : 'Add to Cart'}
+                                                            </span>
+                                                        </button>
                                                     </div>
                                                 </div>
                                             );
@@ -1468,6 +1944,27 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                     </div>
                                 )}
                             </>
+                        )}
+
+                        {/* ==================== MY STOCK TAB ==================== */}
+                        {activeTab === 'stock' && (
+                            <ShopStockTab
+                                loading={stockLoading}
+                                summary={stockSummary}
+                                products={stockProducts}
+                                onRefresh={async () => {
+                                    await loadStock();
+                                    await loadOverview();
+                                }}
+                                onReorderFromDistributor={(distributorId, searchTerm) => {
+                                    setSelectedDistributorId(distributorId);
+                                    setCatalogCategoryId('all');
+                                    setCatalogBrandId('all');
+                                    setCatalogSearch(searchTerm);
+                                    setActiveTab('catalog');
+                                }}
+                                showToast={showToast}
+                            />
                         )}
 
                         {/* ==================== MY ORDERS TAB ==================== */}
@@ -2069,6 +2566,269 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                 </div>
                             </>
                         )}
+
+                        {/* ==================== MY PROFILE TAB ==================== */}
+                        {activeTab === 'profile' && (
+                            <>
+                                {/* Bee2Bix Shop Owner Profile Banner */}
+                                <div className="overflow-hidden rounded-2xl border border-navy/10 bg-gradient-to-br from-navy to-navy-light text-white shadow-dashboard">
+                                    <div className="h-1.5 w-full bg-gradient-to-r from-honey via-honey-light to-honey-dark" />
+                                    <div className="flex flex-wrap items-center justify-between gap-4 p-6">
+                                        <div className="flex items-center gap-4 min-w-0">
+                                            {profLogoPreview ? (
+                                                <img
+                                                    src={profLogoPreview}
+                                                    alt={shopDisplayName}
+                                                    className="h-16 w-16 shrink-0 rounded-2xl border-2 border-honey bg-white object-contain p-1"
+                                                />
+                                            ) : (
+                                                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-honey bg-navy-dark font-heading text-xl font-extrabold text-honey">
+                                                    {shopDisplayName.slice(0, 2).toUpperCase()}
+                                                </div>
+                                            )}
+                                            <div className="min-w-0">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <h1 className="truncate font-heading text-xl font-extrabold sm:text-2xl">
+                                                        {shopDisplayName}
+                                                    </h1>
+                                                    <span className="rounded-full bg-honey px-2.5 py-0.5 font-heading text-[10px] font-extrabold uppercase tracking-wider text-navy-dark">
+                                                        Shop Owner
+                                                    </span>
+                                                </div>
+                                                <p className="mt-1 text-xs text-light-grey/85">
+                                                    Owner: <strong>{profileUser.ownerName || profileUser.name}</strong> • {profileUser.email}
+                                                </p>
+                                                {profileUser.location && (
+                                                    <p className="mt-0.5 text-xs text-honey-light/90">
+                                                        {profileUser.location}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="flex flex-wrap gap-3">
+                                            <div className="rounded-xl bg-white/10 px-4 py-2.5 text-center min-w-[110px]">
+                                                <div className="text-[10px] uppercase tracking-wider text-light-grey/75">
+                                                    Distributors
+                                                </div>
+                                                <div className="font-heading text-xl font-extrabold text-honey">
+                                                    {distributors.length}
+                                                </div>
+                                            </div>
+                                            <div className="rounded-xl bg-white/10 px-4 py-2.5 text-center min-w-[130px]">
+                                                <div className="text-[10px] uppercase tracking-wider text-light-grey/75">
+                                                    Avail. Credit
+                                                </div>
+                                                <div className="font-heading text-base font-extrabold text-white mt-0.5">
+                                                    {formatLkr(summary?.total_available_credit ?? 0)}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                                    {/* Edit Shop & Owner Details */}
+                                    <form
+                                        onSubmit={handleSaveProfile}
+                                        className="lg:col-span-7 rounded-2xl border border-navy/10 bg-white p-6 shadow-xs space-y-4"
+                                    >
+                                        <div className="border-b border-light-grey pb-3">
+                                            <h2 className="font-heading text-base font-extrabold text-navy flex items-center gap-2">
+                                                <Store className="h-4 w-4 text-honey-dark" />
+                                                <span>Shop &amp; Owner Details</span>
+                                            </h2>
+                                            <p className="mt-0.5 text-xs text-navy/60">
+                                                Changes sync automatically across all connected distributors.
+                                            </p>
+                                        </div>
+
+                                        <div>
+                                            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-navy/75">
+                                                <ImagePlus className="h-3.5 w-3.5 text-honey-dark" />
+                                                <span>Shop Logo (Under 1 MB)</span>
+                                            </label>
+                                            <input
+                                                type="file"
+                                                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                                onChange={(e) => {
+                                                    const file = e.target.files?.[0] ?? null;
+                                                    setProfLogoFile(file);
+                                                    if (file) {
+                                                        setProfLogoPreview(URL.createObjectURL(file));
+                                                    }
+                                                }}
+                                                className="w-full rounded-xl border border-dashed border-navy/25 bg-[#F8FAFC] p-2.5 text-xs text-navy"
+                                            />
+                                        </div>
+
+                                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                            <div>
+                                                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-navy/75">
+                                                    Shop Name *
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    required
+                                                    value={profShopName}
+                                                    onChange={(e) => setProfShopName(e.target.value)}
+                                                    className="w-full rounded-xl border border-navy/15 px-3.5 py-2.5 text-sm text-navy outline-none focus:border-honey"
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-navy/75">
+                                                    Owner Name *
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    required
+                                                    value={profOwnerName}
+                                                    onChange={(e) => setProfOwnerName(e.target.value)}
+                                                    className="w-full rounded-xl border border-navy/15 px-3.5 py-2.5 text-sm text-navy outline-none focus:border-honey"
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-navy/75">
+                                                    Contact No *
+                                                </label>
+                                                <input
+                                                    type="tel"
+                                                    required
+                                                    value={profContactNo}
+                                                    onChange={(e) => setProfContactNo(e.target.value)}
+                                                    className="w-full rounded-xl border border-navy/15 px-3.5 py-2.5 text-sm text-navy outline-none focus:border-honey"
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-navy/75">
+                                                    Login Email *
+                                                </label>
+                                                <input
+                                                    type="email"
+                                                    required
+                                                    value={profEmail}
+                                                    onChange={(e) => setProfEmail(e.target.value)}
+                                                    className="w-full rounded-xl border border-navy/15 px-3.5 py-2.5 text-sm text-navy outline-none focus:border-honey"
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div>
+                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-navy/75">
+                                                Shop Location Address *
+                                            </label>
+                                            <textarea
+                                                rows={2}
+                                                required
+                                                value={profLocation}
+                                                onChange={(e) => setProfLocation(e.target.value)}
+                                                className="w-full rounded-xl border border-navy/15 px-3.5 py-2.5 text-sm text-navy outline-none focus:border-honey"
+                                            />
+                                        </div>
+
+                                        <button
+                                            type="submit"
+                                            disabled={savingProfile}
+                                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-navy px-5 py-2.5 font-heading text-xs font-bold text-white shadow-xs transition hover:bg-navy-light disabled:opacity-60"
+                                        >
+                                            {savingProfile ? (
+                                                <Loader2 className="h-4 w-4 animate-spin text-honey" />
+                                            ) : (
+                                                <Save className="h-4 w-4 text-honey" />
+                                            )}
+                                            <span>Save Profile Changes</span>
+                                        </button>
+                                    </form>
+
+                                    {/* Change Password */}
+                                    <form
+                                        onSubmit={handleChangePassword}
+                                        className="lg:col-span-5 rounded-2xl border border-navy/10 bg-white p-6 shadow-xs space-y-4"
+                                    >
+                                        <div className="border-b border-light-grey pb-3">
+                                            <h2 className="font-heading text-base font-extrabold text-navy flex items-center gap-2">
+                                                <Lock className="h-4 w-4 text-honey-dark" />
+                                                <span>Security &amp; Password</span>
+                                            </h2>
+                                            <p className="mt-0.5 text-xs text-navy/60">
+                                                Keep your Shop Owner login credentials secure.
+                                            </p>
+                                        </div>
+
+                                        <div>
+                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-navy/75">
+                                                Current Password *
+                                            </label>
+                                            <input
+                                                type="password"
+                                                required
+                                                value={currentPassword}
+                                                onChange={(e) => setCurrentPassword(e.target.value)}
+                                                className="w-full rounded-xl border border-navy/15 px-3.5 py-2.5 text-sm text-navy outline-none focus:border-honey"
+                                            />
+                                        </div>
+
+                                        <div>
+                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-navy/75">
+                                                New Password *
+                                            </label>
+                                            <div className="relative">
+                                                <input
+                                                    type={showNewPass ? 'text' : 'password'}
+                                                    required
+                                                    minLength={8}
+                                                    value={newPassword}
+                                                    onChange={(e) => setNewPassword(e.target.value)}
+                                                    placeholder="Min. 8 characters"
+                                                    className="w-full rounded-xl border border-navy/15 px-3.5 py-2.5 pr-10 text-sm text-navy outline-none focus:border-honey"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowNewPass((p) => !p)}
+                                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-navy/50 hover:text-navy"
+                                                >
+                                                    {showNewPass ? (
+                                                        <EyeOff className="h-4 w-4" />
+                                                    ) : (
+                                                        <Eye className="h-4 w-4" />
+                                                    )}
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div>
+                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-navy/75">
+                                                Confirm New Password *
+                                            </label>
+                                            <input
+                                                type={showNewPass ? 'text' : 'password'}
+                                                required
+                                                minLength={8}
+                                                value={confirmPassword}
+                                                onChange={(e) => setConfirmPassword(e.target.value)}
+                                                className="w-full rounded-xl border border-navy/15 px-3.5 py-2.5 text-sm text-navy outline-none focus:border-honey"
+                                            />
+                                        </div>
+
+                                        <button
+                                            type="submit"
+                                            disabled={savingPassword}
+                                            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-honey px-5 py-2.5 font-heading text-xs font-extrabold text-navy-dark shadow-xs transition hover:bg-honey-light disabled:opacity-60"
+                                        >
+                                            {savingPassword ? (
+                                                <Loader2 className="h-4 w-4 animate-spin" />
+                                            ) : (
+                                                <Lock className="h-4 w-4" />
+                                            )}
+                                            <span>Update Password</span>
+                                        </button>
+                                    </form>
+                                </div>
+                            </>
+                        )}
                     </div>
                 </main>
             </div>
@@ -2111,10 +2871,11 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                 cartItems.map((item) => {
                                     const lineTotal =
                                         item.product.net_wholesale_price * item.quantity;
+                                    const hasPack = hasProductPack(item.product);
                                     return (
                                         <div
                                             key={item.product.id}
-                                            className="rounded-2xl border border-navy/10 bg-[#FAFBFD] p-3.5"
+                                            className="rounded-2xl border border-navy/10 bg-[#FAFBFD] p-3.5 space-y-2.5"
                                         >
                                             <div className="flex items-start justify-between gap-2">
                                                 <div>
@@ -2123,56 +2884,139 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                                     </div>
                                                     <div className="text-xs text-navy/60">
                                                         {formatLkr(item.product.net_wholesale_price)} / unit
+                                                        {hasPack && (
+                                                            <span className="ml-1.5 text-honey-dark font-medium">
+                                                                • {formatQty(item.product.items_per_pack)} units/{item.product.packaging_label}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 </div>
                                                 <button
                                                     type="button"
-                                                    onClick={() => updateCartQty(item.product.id, 0)}
+                                                    onClick={() => removeCartItem(item.product.id)}
                                                     className="text-rose-500 hover:text-rose-700"
+                                                    aria-label="Remove item"
                                                 >
                                                     <Trash2 className="h-4 w-4" />
                                                 </button>
                                             </div>
-                                            <div className="mt-2.5 flex items-center justify-between">
-                                                <div className="flex items-center gap-2">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            updateCartQty(
-                                                                item.product.id,
-                                                                item.quantity - 1
-                                                            )
-                                                        }
-                                                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-navy/15 bg-white text-navy hover:bg-honey"
-                                                    >
-                                                        <Minus className="h-3 w-3" />
-                                                    </button>
-                                                    <input
-                                                        type="number"
-                                                        min="1"
-                                                        max={item.product.stock_quantity}
-                                                        value={item.quantity}
-                                                        onChange={(e) =>
-                                                            updateCartQty(
-                                                                item.product.id,
-                                                                Number(e.target.value)
-                                                            )
-                                                        }
-                                                        className="w-16 rounded-lg border border-navy/15 bg-white py-1 text-center font-heading text-xs font-bold text-navy"
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            updateCartQty(
-                                                                item.product.id,
-                                                                item.quantity + 1
-                                                            )
-                                                        }
-                                                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-navy/15 bg-white text-navy hover:bg-honey"
-                                                    >
-                                                        <Plus className="h-3 w-3" />
-                                                    </button>
+
+                                            <div
+                                                className={`grid gap-2 ${
+                                                    hasPack ? 'grid-cols-2' : 'grid-cols-1'
+                                                }`}
+                                            >
+                                                {/* Units in Cart */}
+                                                <div>
+                                                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-navy/65">
+                                                        Units
+                                                    </label>
+                                                    <div className="flex items-center overflow-hidden rounded-lg border border-navy/15 bg-white">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                updateCartBreakdown(
+                                                                    item.product.id,
+                                                                    item.units - 1,
+                                                                    item.packs
+                                                                )
+                                                            }
+                                                            className="flex h-7 w-7 shrink-0 items-center justify-center text-navy hover:bg-honey/40"
+                                                        >
+                                                            <Minus className="h-3 w-3" />
+                                                        </button>
+                                                        <input
+                                                            type="number"
+                                                            min={0}
+                                                            step={1}
+                                                            value={item.units}
+                                                            onChange={(e) =>
+                                                                updateCartBreakdown(
+                                                                    item.product.id,
+                                                                    Number(e.target.value),
+                                                                    item.packs
+                                                                )
+                                                            }
+                                                            className="h-7 w-full min-w-0 text-center font-heading text-xs font-bold text-navy outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                updateCartBreakdown(
+                                                                    item.product.id,
+                                                                    item.units + 1,
+                                                                    item.packs
+                                                                )
+                                                            }
+                                                            className="flex h-7 w-7 shrink-0 items-center justify-center text-navy hover:bg-honey/40"
+                                                        >
+                                                            <Plus className="h-3 w-3" />
+                                                        </button>
+                                                    </div>
                                                 </div>
+
+                                                {/* Packaging Type in Cart */}
+                                                {hasPack && (
+                                                    <div>
+                                                        <label className="mb-1 block truncate text-[10px] font-bold uppercase tracking-wide text-honey-dark">
+                                                            {pluralizeLabel(item.product.packaging_label, 2)} (×
+                                                            {formatQty(item.product.items_per_pack)})
+                                                        </label>
+                                                        <div className="flex items-center overflow-hidden rounded-lg border border-honey/70 bg-amber-50/40">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    updateCartBreakdown(
+                                                                        item.product.id,
+                                                                        item.units,
+                                                                        item.packs - 1
+                                                                    )
+                                                                }
+                                                                className="flex h-7 w-7 shrink-0 items-center justify-center text-navy hover:bg-honey/40"
+                                                            >
+                                                                <Minus className="h-3 w-3" />
+                                                            </button>
+                                                            <input
+                                                                type="number"
+                                                                min={0}
+                                                                step={1}
+                                                                value={item.packs}
+                                                                onChange={(e) =>
+                                                                    updateCartBreakdown(
+                                                                        item.product.id,
+                                                                        item.units,
+                                                                        Number(e.target.value)
+                                                                    )
+                                                                }
+                                                                className="h-7 w-full min-w-0 bg-transparent text-center font-heading text-xs font-bold text-navy outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    updateCartBreakdown(
+                                                                        item.product.id,
+                                                                        item.units,
+                                                                        item.packs + 1
+                                                                    )
+                                                                }
+                                                                className="flex h-7 w-7 shrink-0 items-center justify-center text-navy hover:bg-honey/60"
+                                                            >
+                                                                <Plus className="h-3 w-3" />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            <div className="flex items-center justify-between border-t border-navy/10 pt-2">
+                                                <span className="text-[11px] font-semibold text-navy/70">
+                                                    {formatCartBreakdown(
+                                                        item.product,
+                                                        item.units,
+                                                        item.packs
+                                                    )}{' '}
+                                                    = <strong className="text-navy">{formatQty(item.quantity)} units</strong>
+                                                </span>
                                                 <span className="font-heading text-sm font-extrabold text-navy">
                                                     {formatLkr(lineTotal)}
                                                 </span>

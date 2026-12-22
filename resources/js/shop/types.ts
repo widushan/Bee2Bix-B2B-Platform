@@ -146,10 +146,75 @@ export interface OverviewSummary {
     total_credit_used: number;
     total_available_credit: number;
     pending_payments_count: number;
+    shop_products_count?: number;
+    low_stock_count?: number;
+    total_shelf_units?: number;
+}
+
+export interface ShopStockLinkedDistributor {
+    distributor_id: number;
+    distributor_name: string;
+    distributor_product_id: number;
+    distributor_product_name: string;
+    wholesale_price: number;
+    distributor_stock: number;
+    can_order: boolean;
+}
+
+export interface ShopStockBatchRecord {
+    id: number;
+    order_number: string;
+    distributor_name: string;
+    received_quantity: number;
+    remaining_quantity: number;
+    unit_cost: number;
+    received_date: string | null;
+    expiry_date: string | null;
+}
+
+export interface ShopStockMovementRecord {
+    id: number;
+    type: 'stock_in' | 'sale' | 'damage' | 'adjustment' | 'return_out' | 'merge';
+    quantity_change: number;
+    unit_price: number;
+    reference: string | null;
+    notes: string | null;
+    created_at: string | null;
+}
+
+export interface ShopStockProduct {
+    id: number;
+    name: string;
+    barcode: string | null;
+    category_name: string;
+    brand_name: string | null;
+    size_with_dimension: string;
+    image: string | null;
+    stock_quantity: number;
+    last_buying_cost: number;
+    retail_price: number;
+    profit_per_unit: number | null;
+    low_stock_alert: number;
+    is_low_stock: boolean;
+    stock_value_cost: number;
+    notes: string | null;
+    linked_distributors: ShopStockLinkedDistributor[];
+    batches: ShopStockBatchRecord[];
+    recent_movements: ShopStockMovementRecord[];
+}
+
+export interface ShopStockSummary {
+    total_products: number;
+    total_units: number;
+    stock_value_cost: number;
+    low_stock_count: number;
+    multi_distributor_count: number;
 }
 
 export interface CartItem {
     product: CatalogProduct;
+    units: number;
+    packs: number;
     quantity: number;
 }
 

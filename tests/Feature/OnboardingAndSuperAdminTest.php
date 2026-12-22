@@ -111,6 +111,13 @@ class OnboardingAndSuperAdminTest extends TestCase
             ->get('/admin/distributors/create')
             ->assertOk()
             ->assertSee('Portal Login Account');
+
+        $this->actingAs($admin)
+            ->get('/admin/profile')
+            ->assertOk()
+            ->assertSee('Super Admin')
+            ->assertSee('Account Details')
+            ->assertSee('Change Password');
     }
 
     public function test_approving_submission_creates_distributor_and_sanctum_login_works(): void

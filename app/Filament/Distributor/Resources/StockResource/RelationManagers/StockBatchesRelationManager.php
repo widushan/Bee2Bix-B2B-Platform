@@ -5,6 +5,7 @@ namespace App\Filament\Distributor\Resources\StockResource\RelationManagers;
 use App\Filament\Distributor\Resources\GrnResource;
 use App\Models\StockBatch;
 use App\Support\Bee2BixConstants;
+use App\Support\DistributorContext;
 use Filament\Actions\Action;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
@@ -31,6 +32,7 @@ class StockBatchesRelationManager extends RelationManager
                 Tables\Columns\TextColumn::make('supplier.name')
                     ->label('Supplier')
                     ->placeholder('—')
+                    ->hidden(fn (): bool => DistributorContext::isSalesRep())
                     ->sortable(),
 
                 Tables\Columns\TextColumn::make('received_date')
@@ -47,6 +49,7 @@ class StockBatchesRelationManager extends RelationManager
                 Tables\Columns\TextColumn::make('unit_cost')
                     ->label('Buying Cost')
                     ->money('LKR')
+                    ->hidden(fn (): bool => DistributorContext::isSalesRep())
                     ->description(function (StockBatch $record): ?string {
                         if (($record->packaging_type ?? 'unit') === 'unit' || (float) $record->pack_cost <= 0) {
                             return null;
@@ -99,12 +102,14 @@ class StockBatchesRelationManager extends RelationManager
                     ->label('Remaining Value')
                     ->state(fn (StockBatch $record): float => round((float) $record->unit_cost * (float) $record->remaining_quantity, 2))
                     ->money('LKR')
+                    ->hidden(fn (): bool => DistributorContext::isSalesRep())
                     ->weight('bold'),
             ])
             ->recordActions([
                 Action::make('viewGrn')
                     ->label('View GRN')
                     ->icon('heroicon-o-document-text')
+                    ->visible(fn (): bool => DistributorContext::isDistributorOwner())
                     ->url(fn (StockBatch $record): string => GrnResource::getUrl('view', ['record' => $record->grn_id])),
             ])
             ->emptyStateHeading('No GRN batches for this product yet')

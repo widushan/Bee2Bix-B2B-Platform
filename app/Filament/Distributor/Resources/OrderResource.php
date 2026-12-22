@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\SalesRep;
 use App\Services\InventoryService;
+use App\Support\DistributorContext;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\ViewAction;
@@ -30,6 +31,8 @@ use UnitEnum;
 
 class OrderResource extends DistributorResourceBase
 {
+    protected static bool $allowSalesRep = true;
+
     protected static ?string $model = Order::class;
 
     protected static string | BackedEnum | null $navigationIcon = 'heroicon-o-shopping-bag';
@@ -40,8 +43,30 @@ class OrderResource extends DistributorResourceBase
 
     protected static ?int $navigationSort = 1;
 
+    public static function getEloquentQuery(): Builder
+    {
+        $query = parent::getEloquentQuery();
+
+        if (DistributorContext::isSalesRep()) {
+            $repId = DistributorContext::currentSalesRep()?->id;
+            $query->where('sales_rep_id', $repId ?? 0);
+        }
+
+        return $query;
+    }
+
     public static function getNavigationBadge(): ?string
     {
+        if (DistributorContext::isSalesRep()) {
+            $repId = DistributorContext::currentSalesRep()?->id;
+            $deliveries = static::getModel()::forCurrentDistributor()
+                ->where('sales_rep_id', $repId ?? 0)
+                ->where('status', Order::STATUS_OUT_FOR_DELIVERY)
+                ->count();
+
+            return $deliveries > 0 ? (string) $deliveries : null;
+        }
+
         $pending = static::getModel()::forCurrentDistributor()
             ->where('status', Order::STATUS_PENDING)
             ->count();
@@ -88,6 +113,9 @@ class OrderResource extends DistributorResourceBase
                                 titleAttribute: 'name',
                                 modifyQueryUsing: fn (Builder $query) => $query->forCurrentDistributor()->where('is_active', true)->orderBy('name'),
                             )
+                            ->default(fn () => DistributorContext::isSalesRep() ? DistributorContext::currentSalesRep()?->id : null)
+                            ->disabled(fn (): bool => DistributorContext::isSalesRep())
+                            ->dehydrated(true)
                             ->searchable()
                             ->preload(),
 
@@ -207,7 +235,12 @@ class OrderResource extends DistributorResourceBase
                                 Order::STATUS_ACCEPTED => 'primary',
                                 default => 'warning',
                             }),
-                        TextEntry::make('delivery_otp')->label('Delivery OTP')->badge()->color('warning')->placeholder('Generated on dispatch'),
+                        TextEntry::make('delivery_otp')
+                            ->label('Delivery OTP')
+                            ->badge()
+                            ->color('warning')
+                            ->placeholder('Generated on dispatch')
+                            ->hidden(fn (): bool => DistributorContext::isSalesRep()),
                         TextEntry::make('shop.shop_name')->label('Shop')->weight('bold'),
                         TextEntry::make('salesRep.name')->label('Sales Rep / Driver')->placeholder('Unassigned'),
                         TextEntry::make('payment_method')
@@ -318,7 +351,7 @@ class OrderResource extends DistributorResourceBase
             ->color('success')
             ->requiresConfirmation()
             ->modalDescription('Accepting this order will automatically deduct ordered quantities from stock batches (FIFO).')
-            ->visible(fn (Order $record): bool => $record->status === Order::STATUS_PENDING)
+            ->visible(fn (Order $record): bool => DistributorContext::isDistributorOwner() && $record->status === Order::STATUS_PENDING)
             ->action(function (Order $record): void {
                 try {
                     app(InventoryService::class)->acceptOrder($record);
@@ -346,7 +379,7 @@ class OrderResource extends DistributorResourceBase
             ->color('info')
             ->requiresConfirmation()
             ->modalDescription('Marks order packed and generates a Printable Invoice for the delivery lorry.')
-            ->visible(fn (Order $record): bool => $record->status === Order::STATUS_ACCEPTED)
+            ->visible(fn (Order $record): bool => DistributorContext::isDistributorOwner() && $record->status === Order::STATUS_ACCEPTED)
             ->action(function (Order $record): void {
                 app(InventoryService::class)->markReadyForDelivery($record);
 
@@ -375,7 +408,7 @@ class OrderResource extends DistributorResourceBase
             ->label('Out for Delivery')
             ->icon('heroicon-o-truck')
             ->color('warning')
-            ->visible(fn (Order $record): bool => $record->status === Order::STATUS_READY)
+            ->visible(fn (Order $record): bool => DistributorContext::isDistributorOwner() && $record->status === Order::STATUS_READY)
             ->schema([
                 Select::make('sales_rep_id')
                     ->label('Assign Sales Rep / Driver (Optional)')
@@ -403,8 +436,11 @@ class OrderResource extends DistributorResourceBase
             ->visible(fn (Order $record): bool => $record->status === Order::STATUS_OUT_FOR_DELIVERY)
             ->schema([
                 TextInput::make('otp')
-                    ->label('Delivery OTP (Leave blank for manual confirmation)')
-                    ->placeholder('Enter 6-digit OTP from shop owner'),
+                    ->label(fn (): string => DistributorContext::isSalesRep()
+                        ? 'Delivery OTP (Enter 6-digit code from Shop Owner)'
+                        : 'Delivery OTP (Leave blank for manual confirmation)')
+                    ->placeholder('Enter 6-digit OTP from shop owner')
+                    ->required(fn (): bool => DistributorContext::isSalesRep()),
             ])
             ->action(function (Order $record, array $data): void {
                 try {

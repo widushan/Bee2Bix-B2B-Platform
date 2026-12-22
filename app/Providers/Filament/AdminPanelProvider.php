@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Pages\AdminProfile;
 use App\Filament\Widgets\LatestOnboardingSubmissions;
 use App\Filament\Widgets\SuperAdminStatsOverview;
 use App\Http\Middleware\FilamentAuthenticate;
@@ -31,6 +32,7 @@ class AdminPanelProvider extends PanelProvider
             ->default()
             ->id('admin')
             ->path('admin')
+            ->profile(AdminProfile::class, isSimple: false)
             ->brandName('Bee2Bix')
             ->brandLogo(asset('images/bee2bix-logo.png'))
             ->brandLogoHeight('2.5rem')

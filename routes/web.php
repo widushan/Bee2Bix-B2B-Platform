@@ -24,6 +24,13 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/payments', [ShopPortalController::class, 'submitPayment'])->name('shop.api.payments.store');
         Route::get('/returns', [ShopPortalController::class, 'returns'])->name('shop.api.returns.index');
         Route::post('/returns', [ShopPortalController::class, 'submitReturn'])->name('shop.api.returns.store');
+        Route::get('/stock', [ShopPortalController::class, 'stock'])->name('shop.api.stock.index');
+        Route::patch('/stock/{shopProduct}', [ShopPortalController::class, 'updateStockProduct'])->name('shop.api.stock.update');
+        Route::post('/stock/{shopProduct}/movement', [ShopPortalController::class, 'recordStockMovement'])->name('shop.api.stock.movement');
+        Route::post('/stock/merge', [ShopPortalController::class, 'mergeStockProducts'])->name('shop.api.stock.merge');
+        Route::get('/profile', [ShopPortalController::class, 'profile'])->name('shop.api.profile.show');
+        Route::post('/profile', [ShopPortalController::class, 'updateProfile'])->name('shop.api.profile.update');
+        Route::post('/profile/password', [ShopPortalController::class, 'updatePassword'])->name('shop.api.profile.password');
     });
 
     // Distributor Exports & Invoices

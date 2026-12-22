@@ -216,6 +216,8 @@ class InventoryService
         }
 
         $order->update($updates);
+
+        app(ShopInventoryService::class)->syncDeliveredOrder($order->fresh());
     }
 
     /**

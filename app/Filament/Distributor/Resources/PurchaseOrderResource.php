@@ -14,6 +14,7 @@ use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -83,7 +84,7 @@ class PurchaseOrderResource extends DistributorResourceBase
                     ]),
 
                 Section::make('Select Products')
-                    ->description('Enter a Barcode or Product Code (or pick from Product Lookup) to auto-load Product Name, Size, and Dimension. Choose Unit, Case, Box, Card, etc. to calculate total single items automatically.')
+                    ->description('Enter a Barcode or Product Code (or pick from Product Name) to auto-load Size and Dimension. Choose Unit, Case, Box, Card, etc. to calculate total single items automatically.')
                     ->columnSpanFull()
                     ->schema([
                         Repeater::make('items')
@@ -93,22 +94,24 @@ class PurchaseOrderResource extends DistributorResourceBase
                             ->minItems(1)
                             ->columns(12)
                             ->schema([
+                                Hidden::make('product_name'),
+
                                 TextInput::make('barcode')
                                     ->label('Barcode (Optional)')
                                     ->placeholder('Scan or type barcode')
                                     ->live(onBlur: true)
                                     ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByBarcode($state, $set))
-                                    ->columnSpan(4),
+                                    ->columnSpan(2),
 
                                 TextInput::make('product_code')
                                     ->label('Product Code (Optional)')
-                                    ->placeholder('Type product code')
+                                    ->placeholder('Type code')
                                     ->live(onBlur: true)
                                     ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByProductCode($state, $set))
-                                    ->columnSpan(4),
+                                    ->columnSpan(2),
 
                                 Select::make('product_id')
-                                    ->label('Product Lookup')
+                                    ->label('Product Name')
                                     ->options(fn () => Product::forCurrentDistributor()
                                         ->orderBy('name')
                                         ->get()
@@ -121,21 +124,15 @@ class PurchaseOrderResource extends DistributorResourceBase
                                     ->afterStateUpdated(fn ($state, Set $set) => ProductLookupHelper::fillByProductId($state, $set))
                                     ->columnSpan(4),
 
-                                TextInput::make('product_name')
-                                    ->label('Product Name')
-                                    ->required()
-                                    ->readOnly()
-                                    ->columnSpan(6),
-
                                 TextInput::make('product_size')
                                     ->label('Product Size')
                                     ->readOnly()
-                                    ->columnSpan(3),
+                                    ->columnSpan(2),
 
                                 TextInput::make('measurement_label')
                                     ->label('Dimension')
                                     ->readOnly()
-                                    ->columnSpan(3),
+                                    ->columnSpan(2),
 
                                 Select::make('packaging_type')
                                     ->label('Order Unit / Packaging')
@@ -156,9 +153,15 @@ class PurchaseOrderResource extends DistributorResourceBase
                                     ->columnSpan(3),
 
                                 TextInput::make('pack_quantity')
-                                    ->label(fn (Get $get): string => match ($get('packaging_type')) {
-                                        'unit', null => 'Qty (Units)',
-                                        default => 'Qty (' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Packs') . 's)',
+                                    ->label(function (Get $get): string {
+                                        $type = $get('packaging_type');
+                                        if (! $type || $type === 'unit') {
+                                            return 'Qty (Units)';
+                                        }
+                                        $label = Bee2BixConstants::PACKAGING_TYPES[$type] ?? 'Pack';
+                                        $plural = preg_match('/(s|x|ch|sh)$/i', $label) ? "{$label}es" : "{$label}s";
+
+                                        return "Qty ({$plural})";
                                     })
                                     ->numeric()
                                     ->minValue(0.01)

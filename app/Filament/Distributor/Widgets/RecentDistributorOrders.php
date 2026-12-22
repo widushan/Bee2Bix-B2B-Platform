@@ -4,6 +4,7 @@ namespace App\Filament\Distributor\Widgets;
 
 use App\Filament\Distributor\Resources\OrderResource;
 use App\Models\Order;
+use App\Support\DistributorContext;
 use Filament\Actions\Action;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -15,17 +16,21 @@ class RecentDistributorOrders extends TableWidget
 
     protected int | string | array $columnSpan = 'full';
 
-    protected static ?string $heading = 'Recent Shop Orders';
-
     public function table(Table $table): Table
     {
+        $query = Order::forCurrentDistributor()
+            ->with('shop')
+            ->latest();
+
+        if (DistributorContext::isSalesRep()) {
+            $query->where('sales_rep_id', DistributorContext::currentSalesRep()?->id ?? 0);
+        }
+
         return $table
-            ->query(
-                Order::forCurrentDistributor()
-                    ->with('shop')
-                    ->latest()
-                    ->limit(6)
-            )
+            ->heading(fn (): string => DistributorContext::isSalesRep()
+                ? 'My Assigned Deliveries & Orders'
+                : 'Recent Shop Orders')
+            ->query($query->limit(6))
             ->columns([
                 Tables\Columns\TextColumn::make('order_number')
                     ->label('Order No')
