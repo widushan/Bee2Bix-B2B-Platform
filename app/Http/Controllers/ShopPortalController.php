@@ -9,9 +9,12 @@ use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\ProductCategory;
 use App\Models\Shop;
+use App\Models\ShopExpense;
 use App\Models\ShopPayment;
 use App\Models\ShopProduct;
 use App\Models\ShopReturn;
+use App\Models\ShopSale;
+use App\Models\ShopSaleItem;
 use App\Models\ShopStockBatch;
 use App\Models\ShopStockMovement;
 use App\Models\User;
@@ -164,10 +167,162 @@ class ShopPortalController extends Controller
 
         app(ShopInventoryService::class)->backfillDeliveredOrdersForUser($user);
 
-        $shopProducts = ShopProduct::where('user_id', $user->id)->get(['stock_quantity', 'low_stock_alert']);
+        $approvedDistributorIds = $shops
+            ->where('status', Shop::STATUS_APPROVED)
+            ->pluck('distributor_id')
+            ->all();
+
+        $shopProducts = ShopProduct::where('user_id', $user->id)
+            ->with(['links.distributor', 'links.distributorProduct'])
+            ->get();
+
         $lowStockCount = $shopProducts->filter(
             fn (ShopProduct $sp): bool => (float) $sp->stock_quantity <= (float) $sp->low_stock_alert
         )->count();
+        $outOfStockCount = $shopProducts->filter(
+            fn (ShopProduct $sp): bool => (float) $sp->stock_quantity <= 0
+        )->count();
+
+        $stockValueCost = round((float) ShopStockBatch::where('user_id', $user->id)
+            ->where('remaining_quantity', '>', 0)
+            ->selectRaw('COALESCE(SUM(remaining_quantity * unit_cost), 0) as total')
+            ->value('total'), 2);
+
+        // POS & Accounts Metrics (Today + This Month + 7-Day Trend)
+        $todaySales = ShopSale::where('user_id', $user->id)
+            ->where('status', ShopSale::STATUS_COMPLETED)
+            ->whereDate('sold_at', today())
+            ->get();
+
+        $todayPosRevenue = round((float) $todaySales->sum('total_amount'), 2);
+        $todayPosProfit = round((float) $todaySales->sum('profit_total'), 2);
+        $todayPosBills = $todaySales->count();
+        $todayCashSales = round((float) $todaySales->where('payment_method', ShopSale::METHOD_CASH)->sum('total_amount'), 2);
+        $todayNonCashSales = round($todayPosRevenue - $todayCashSales, 2);
+
+        $todayExpenses = round((float) ShopExpense::where('user_id', $user->id)
+            ->whereDate('expense_date', today())
+            ->sum('amount'), 2);
+        $todayNetProfit = round($todayPosProfit - $todayExpenses, 2);
+
+        $monthStart = now()->startOfMonth();
+        $monthSales = ShopSale::where('user_id', $user->id)
+            ->where('status', ShopSale::STATUS_COMPLETED)
+            ->where('sold_at', '>=', $monthStart)
+            ->get();
+        $monthPosRevenue = round((float) $monthSales->sum('total_amount'), 2);
+        $monthPosProfit = round((float) $monthSales->sum('profit_total'), 2);
+        $monthExpenses = round((float) ShopExpense::where('user_id', $user->id)
+            ->whereDate('expense_date', '>=', $monthStart->toDateString())
+            ->sum('amount'), 2);
+        $monthNetProfit = round($monthPosProfit - $monthExpenses, 2);
+
+        // 7-day POS trend
+        $sevenDaysAgo = now()->subDays(6)->startOfDay();
+        $weekSales = ShopSale::where('user_id', $user->id)
+            ->where('status', ShopSale::STATUS_COMPLETED)
+            ->where('sold_at', '>=', $sevenDaysAgo)
+            ->get();
+
+        $pos7DayTrend = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $day = now()->subDays($i);
+            $dayKey = $day->format('Y-m-d');
+            $daySales = $weekSales->filter(fn (ShopSale $s) => $s->sold_at?->format('Y-m-d') === $dayKey);
+            $pos7DayTrend[] = [
+                'date' => $dayKey,
+                'label' => $day->format('D d'),
+                'revenue' => round((float) $daySales->sum('total_amount'), 2),
+                'profit' => round((float) $daySales->sum('profit_total'), 2),
+                'bills' => $daySales->count(),
+            ];
+        }
+
+        // Top 5 POS selling products (last 30 days)
+        $topSellingProducts = ShopSaleItem::query()
+            ->join('shop_sales', 'shop_sales.id', '=', 'shop_sale_items.shop_sale_id')
+            ->where('shop_sales.user_id', $user->id)
+            ->where('shop_sales.status', ShopSale::STATUS_COMPLETED)
+            ->where('shop_sales.sold_at', '>=', now()->subDays(30)->startOfDay())
+            ->select(
+                'shop_sale_items.product_name',
+                'shop_sale_items.product_code',
+                DB::raw('SUM(shop_sale_items.quantity) as qty_sold'),
+                DB::raw('SUM(shop_sale_items.line_total) as revenue'),
+                DB::raw('SUM(shop_sale_items.line_profit) as profit')
+            )
+            ->groupBy('shop_sale_items.product_name', 'shop_sale_items.product_code')
+            ->orderByDesc('revenue')
+            ->limit(5)
+            ->get()
+            ->map(fn ($row) => [
+                'product_name' => $row->product_name,
+                'product_code' => $row->product_code,
+                'qty_sold' => round((float) $row->qty_sold, 2),
+                'revenue' => round((float) $row->revenue, 2),
+                'profit' => round((float) $row->profit, 2),
+            ])
+            ->values()
+            ->all();
+
+        // Recent 5 POS bills
+        $recentPosSales = ShopSale::where('user_id', $user->id)
+            ->withCount('items')
+            ->latest('sold_at')
+            ->latest('id')
+            ->limit(5)
+            ->get()
+            ->map(fn (ShopSale $s) => [
+                'id' => $s->id,
+                'bill_number' => $s->bill_number,
+                'customer_name' => $s->customer_name,
+                'payment_method' => $s->payment_method,
+                'total_amount' => (float) $s->total_amount,
+                'profit_total' => (float) $s->profit_total,
+                'items_count' => (int) $s->items_count,
+                'status' => $s->status,
+                'sold_at_human' => $s->sold_at?->format('M d, h:i A'),
+                'receipt_url' => route('shop.pos.receipt', ['sale' => $s->id]),
+            ])
+            ->values()
+            ->all();
+
+        // Shelf stock watchlist (low stock first, then lowest remaining qty)
+        $stockWatchlist = $shopProducts
+            ->sortBy([
+                fn (ShopProduct $a, ShopProduct $b) => ((float) $a->stock_quantity <= (float) $a->low_stock_alert ? 0 : 1)
+                    <=> ((float) $b->stock_quantity <= (float) $b->low_stock_alert ? 0 : 1),
+                fn (ShopProduct $a, ShopProduct $b) => (float) $a->stock_quantity <=> (float) $b->stock_quantity,
+            ])
+            ->take(6)
+            ->map(function (ShopProduct $sp) use ($approvedDistributorIds): array {
+                $bestLink = $sp->links
+                    ->filter(fn ($l) => $l->distributor !== null && in_array($l->distributor_id, $approvedDistributorIds, true))
+                    ->sortBy(fn ($l) => ($l->distributorProduct && $l->distributorProduct->net_wholesale_price > 0)
+                        ? $l->distributorProduct->net_wholesale_price
+                        : PHP_FLOAT_MAX)
+                    ->first();
+
+                return [
+                    'id' => $sp->id,
+                    'name' => $sp->name,
+                    'product_code' => $sp->product_code,
+                    'stock_quantity' => (float) $sp->stock_quantity,
+                    'low_stock_alert' => (float) $sp->low_stock_alert,
+                    'is_low_stock' => (float) $sp->stock_quantity <= (float) $sp->low_stock_alert,
+                    'retail_price' => (float) $sp->retail_price,
+                    'last_buying_cost' => (float) $sp->last_buying_cost,
+                    'image' => $this->publicUrl($sp->image),
+                    'best_distributor' => $bestLink ? [
+                        'distributor_id' => $bestLink->distributor_id,
+                        'distributor_name' => $bestLink->distributor->business_name,
+                        'product_name' => $bestLink->distributorProduct?->name ?? $sp->name,
+                        'wholesale_price' => $bestLink->distributorProduct ? $bestLink->distributorProduct->net_wholesale_price : 0.0,
+                    ] : null,
+                ];
+            })
+            ->values()
+            ->all();
 
         return response()->json([
             'ok' => true,
@@ -183,11 +338,28 @@ class ShopPortalController extends Controller
                 'pending_payments_count' => $pendingPaymentsCount,
                 'shop_products_count' => $shopProducts->count(),
                 'low_stock_count' => $lowStockCount,
+                'out_of_stock_count' => $outOfStockCount,
                 'total_shelf_units' => (float) $shopProducts->sum('stock_quantity'),
+                'stock_value_cost' => $stockValueCost,
+                'today_pos_revenue' => $todayPosRevenue,
+                'today_pos_profit' => $todayPosProfit,
+                'today_pos_bills' => $todayPosBills,
+                'today_cash_sales' => $todayCashSales,
+                'today_non_cash_sales' => $todayNonCashSales,
+                'today_expenses' => $todayExpenses,
+                'today_net_profit' => $todayNetProfit,
+                'month_pos_revenue' => $monthPosRevenue,
+                'month_pos_profit' => $monthPosProfit,
+                'month_expenses' => $monthExpenses,
+                'month_net_profit' => $monthNetProfit,
             ],
             'distributors' => $shops->map(fn (Shop $s) => $this->formatDistributorCard($s))->values()->all(),
             'deliveries_today' => $outForDelivery->map(fn (Order $o) => $this->formatOrder($o))->values()->all(),
-            'recent_orders' => $orders->take(6)->map(fn (Order $o) => $this->formatOrder($o))->values()->all(),
+            'recent_orders' => $orders->take(4)->map(fn (Order $o) => $this->formatOrder($o))->values()->all(),
+            'pos_7day_trend' => $pos7DayTrend,
+            'top_selling_products' => $topSellingProducts,
+            'recent_pos_sales' => $recentPosSales,
+            'stock_watchlist' => $stockWatchlist,
         ]);
     }
 

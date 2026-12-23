@@ -148,7 +148,67 @@ export interface OverviewSummary {
     pending_payments_count: number;
     shop_products_count?: number;
     low_stock_count?: number;
+    out_of_stock_count?: number;
     total_shelf_units?: number;
+    stock_value_cost?: number;
+    today_pos_revenue?: number;
+    today_pos_profit?: number;
+    today_pos_bills?: number;
+    today_cash_sales?: number;
+    today_non_cash_sales?: number;
+    today_expenses?: number;
+    today_net_profit?: number;
+    month_pos_revenue?: number;
+    month_pos_profit?: number;
+    month_expenses?: number;
+    month_net_profit?: number;
+}
+
+export interface DashboardPosTrendDay {
+    date: string;
+    label: string;
+    revenue: number;
+    profit: number;
+    bills: number;
+}
+
+export interface DashboardTopProduct {
+    product_name: string;
+    product_code: string | null;
+    qty_sold: number;
+    revenue: number;
+    profit: number;
+}
+
+export interface DashboardRecentPosSale {
+    id: number;
+    bill_number: string;
+    customer_name: string | null;
+    payment_method: string;
+    total_amount: number;
+    profit_total: number;
+    items_count: number;
+    status: 'completed' | 'voided';
+    sold_at_human: string | null;
+    receipt_url: string;
+}
+
+export interface DashboardStockWatchItem {
+    id: number;
+    name: string;
+    product_code: string | null;
+    stock_quantity: number;
+    low_stock_alert: number;
+    is_low_stock: boolean;
+    retail_price: number;
+    last_buying_cost: number;
+    image: string | null;
+    best_distributor: {
+        distributor_id: number;
+        distributor_name: string;
+        product_name: string;
+        wholesale_price: number;
+    } | null;
 }
 
 export interface ShopStockLinkedDistributor {

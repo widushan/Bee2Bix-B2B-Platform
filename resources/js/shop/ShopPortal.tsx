@@ -32,7 +32,6 @@ import {
     ShoppingCart,
     Store,
     Trash2,
-    Truck,
     User,
     Wallet,
     X,
@@ -43,6 +42,10 @@ import {
     CatalogProduct,
     CartItem,
     ConnectedDistributor,
+    DashboardPosTrendDay,
+    DashboardRecentPosSale,
+    DashboardStockWatchItem,
+    DashboardTopProduct,
     OverviewSummary,
     PosProduct,
     PosSaleRecord,
@@ -61,6 +64,7 @@ import { ShopStockTab } from './ShopStockTab';
 import { ShopPosTab } from './ShopPosTab';
 import { ShopSalesTab } from './ShopSalesTab';
 import { ShopAccountsTab } from './ShopAccountsTab';
+import { ShopDashboardTab } from './ShopDashboardTab';
 
 type ShopTab =
     | 'dashboard'
@@ -164,6 +168,10 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
     const [distributors, setDistributors] = useState<ConnectedDistributor[]>([]);
     const [deliveriesToday, setDeliveriesToday] = useState<ShopOrder[]>([]);
     const [recentOrders, setRecentOrders] = useState<ShopOrder[]>([]);
+    const [pos7DayTrend, setPos7DayTrend] = useState<DashboardPosTrendDay[]>([]);
+    const [topSellingProducts, setTopSellingProducts] = useState<DashboardTopProduct[]>([]);
+    const [recentPosSales, setRecentPosSales] = useState<DashboardRecentPosSale[]>([]);
+    const [stockWatchlist, setStockWatchlist] = useState<DashboardStockWatchItem[]>([]);
 
     // Toast feedback
     const [toast, setToast] = useState<{
@@ -256,6 +264,10 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                 setDistributors(data.distributors || []);
                 setDeliveriesToday(data.deliveries_today || []);
                 setRecentOrders(data.recent_orders || []);
+                setPos7DayTrend(data.pos_7day_trend || []);
+                setTopSellingProducts(data.top_selling_products || []);
+                setRecentPosSales(data.recent_pos_sales || []);
+                setStockWatchlist(data.stock_watchlist || []);
 
                 const approved = (data.distributors || []).filter(
                     (d: ConnectedDistributor) => d.shop_status === 'approved'
@@ -1269,226 +1281,28 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                     <div className="mx-auto max-w-7xl space-y-6">
                         {/* ==================== DASHBOARD TAB ==================== */}
                         {activeTab === 'dashboard' && (
-                            <>
-                                <div className="flex flex-wrap items-center justify-between gap-3">
-                                    <div>
-                                        <h1 className="font-heading text-2xl font-extrabold text-navy sm:text-3xl">
-                                            Welcome, {shopDisplayName}
-                                        </h1>
-                                        <p className="mt-0.5 text-sm text-navy/65">
-                                            Browse your connected distributors, place wholesale orders, track lorry deliveries, and upload bank slips.
-                                        </p>
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <button
-                                            type="button"
-                                            onClick={() => setActiveTab('pos')}
-                                            className="inline-flex items-center gap-2 rounded-xl bg-honey px-4 py-2.5 font-heading text-xs font-extrabold text-navy-dark shadow-sm hover:bg-honey-light"
-                                        >
-                                            <Receipt className="h-4 w-4" />
-                                            <span>Open POS Billing</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setActiveTab('distributors')}
-                                            className="inline-flex items-center gap-2 rounded-xl bg-navy px-4 py-2.5 font-heading text-xs font-bold text-white shadow-sm hover:bg-navy-light"
-                                        >
-                                            <Building2 className="h-4 w-4 text-honey" />
-                                            <span>My Distributors</span>
-                                            <ArrowRight className="h-3.5 w-3.5 text-honey" />
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {loadingOverview ? (
-                                    <div className="flex items-center justify-center py-16 text-navy/60">
-                                        <Loader2 className="h-6 w-6 animate-spin text-honey-dark" />
-                                    </div>
-                                ) : (
-                                    <>
-                                        {/* KPI Cards */}
-                                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                                            <button
-                                                type="button"
-                                                onClick={() => setActiveTab('distributors')}
-                                                className="rounded-2xl border border-navy/10 bg-white p-5 text-left shadow-xs transition hover:border-honey"
-                                            >
-                                                <div className="text-xs font-semibold uppercase tracking-wide text-navy/55">
-                                                    Connected Distributors
-                                                </div>
-                                                <div className="mt-2 font-heading text-3xl font-extrabold text-navy">
-                                                    {summary?.connected_distributors ?? 0}
-                                                </div>
-                                                <div className="mt-1 text-xs text-emerald-700 font-medium">
-                                                    {summary?.approved_distributors ?? 0} approved to order
-                                                </div>
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => setActiveTab('orders')}
-                                                className="rounded-2xl border border-navy/10 bg-white p-5 text-left shadow-xs transition hover:border-honey"
-                                            >
-                                                <div className="text-xs font-semibold uppercase tracking-wide text-navy/55">
-                                                    Active Orders
-                                                </div>
-                                                <div className="mt-2 font-heading text-3xl font-extrabold text-navy">
-                                                    {summary?.active_orders ?? 0}
-                                                </div>
-                                                <div className="mt-1 text-xs text-sky-700 font-medium">
-                                                    {summary?.out_for_delivery_count ?? 0} out for delivery today
-                                                </div>
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => setActiveTab('payments')}
-                                                className="rounded-2xl border border-navy/10 bg-white p-5 text-left shadow-xs transition hover:border-honey"
-                                            >
-                                                <div className="text-xs font-semibold uppercase tracking-wide text-navy/55">
-                                                    Available Credit
-                                                </div>
-                                                <div className="mt-2 font-heading text-2xl font-extrabold text-emerald-700">
-                                                    {formatLkr(summary?.total_available_credit ?? 0)}
-                                                </div>
-                                                <div className="mt-1 text-xs text-navy/60">
-                                                    Limit: {formatLkr(summary?.total_credit_limit ?? 0)}
-                                                </div>
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => setActiveTab('payments')}
-                                                className="rounded-2xl border border-navy/10 bg-white p-5 text-left shadow-xs transition hover:border-honey"
-                                            >
-                                                <div className="text-xs font-semibold uppercase tracking-wide text-navy/55">
-                                                    Outstanding Credit
-                                                </div>
-                                                <div className="mt-2 font-heading text-2xl font-extrabold text-amber-700">
-                                                    {formatLkr(summary?.total_credit_used ?? 0)}
-                                                </div>
-                                                <div className="mt-1 text-xs text-navy/60">
-                                                    {summary?.pending_payments_count ?? 0} slip(s) pending approval
-                                                </div>
-                                            </button>
-                                        </div>
-
-                                        {/* Out for Delivery Today Banner */}
-                                        {deliveriesToday.length > 0 && (
-                                            <div className="rounded-2xl border-2 border-honey bg-navy p-5 text-white shadow-dashboard">
-                                                <div className="flex items-center gap-2 font-heading text-sm font-bold uppercase tracking-wider text-honey">
-                                                    <Truck className="h-4 w-4" />
-                                                    <span>Arriving Today — Out for Delivery ({deliveriesToday.length})</span>
-                                                </div>
-                                                <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-                                                    {deliveriesToday.map((order) => (
-                                                        <div
-                                                            key={order.id}
-                                                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/10 p-4"
-                                                        >
-                                                            <div>
-                                                                <div className="font-heading text-sm font-bold">
-                                                                    {order.order_number} • {order.distributor_name}
-                                                                </div>
-                                                                <div className="mt-0.5 text-xs text-light-grey/80">
-                                                                    Total: {formatLkr(order.total_amount)}
-                                                                    {order.sales_rep_name && ` • Driver: ${order.sales_rep_name}`}
-                                                                </div>
-                                                                {order.delivery_otp && (
-                                                                    <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-honey px-2.5 py-1 font-heading text-xs font-extrabold text-navy-dark">
-                                                                        Delivery OTP: {order.delivery_otp}
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                            <button
-                                                                type="button"
-                                                                disabled={confirmingOrderId === order.id}
-                                                                onClick={() => handleConfirmReceived(order.id)}
-                                                                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 font-heading text-xs font-bold text-white transition hover:bg-emerald-400 disabled:opacity-60"
-                                                            >
-                                                                <CheckCircle2 className="h-4 w-4" />
-                                                                <span>Mark as Received</span>
-                                                            </button>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        )}
-
-                                        {/* Recent Orders with 1-Click Re-order */}
-                                        <div className="rounded-2xl border border-navy/10 bg-white shadow-xs overflow-hidden">
-                                            <div className="flex items-center justify-between border-b border-light-grey px-5 py-4">
-                                                <h2 className="font-heading text-base font-extrabold text-navy">
-                                                    Recent Orders &amp; 1-Click Re-order
-                                                </h2>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setActiveTab('orders')}
-                                                    className="font-heading text-xs font-bold text-navy hover:text-honey-dark"
-                                                >
-                                                    View All Orders &rarr;
-                                                </button>
-                                            </div>
-
-                                            {recentOrders.length === 0 ? (
-                                                <div className="p-8 text-center text-sm text-navy/60">
-                                                    No orders placed yet. Open{' '}
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setActiveTab('distributors')}
-                                                        className="font-bold text-navy underline"
-                                                    >
-                                                        Distributors
-                                                    </button>{' '}
-                                                    to browse wholesale catalogs and place your first order.
-                                                </div>
-                                            ) : (
-                                                <div className="divide-y divide-light-grey">
-                                                    {recentOrders.map((order) => (
-                                                        <div
-                                                            key={order.id}
-                                                            className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
-                                                        >
-                                                            <div>
-                                                                <div className="flex flex-wrap items-center gap-2">
-                                                                    <span className="font-heading text-sm font-bold text-navy">
-                                                                        {order.order_number}
-                                                                    </span>
-                                                                    <span className="text-xs text-navy/60">
-                                                                        {order.distributor_name}
-                                                                    </span>
-                                                                    <span
-                                                                        className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize ${statusBadgeClass(
-                                                                            order.status
-                                                                        )}`}
-                                                                    >
-                                                                        {order.status.replace(/_/g, ' ')}
-                                                                    </span>
-                                                                </div>
-                                                                <div className="mt-0.5 text-xs text-navy/60">
-                                                                    {order.items.length} item(s) • {formatLkr(order.total_amount)} •{' '}
-                                                                    {order.payment_method === 'credit' ? 'Credit' : 'COD'} •{' '}
-                                                                    {order.created_at_human}
-                                                                </div>
-                                                            </div>
-                                                            <div className="flex items-center gap-2">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleReorder(order)}
-                                                                    className="inline-flex items-center gap-1.5 rounded-xl bg-honey/30 px-3 py-1.5 font-heading text-xs font-bold text-navy transition hover:bg-honey"
-                                                                >
-                                                                    <RefreshCw className="h-3.5 w-3.5" />
-                                                                    <span>Re-order</span>
-                                                                </button>
-                                                            </div>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            )}
-                                        </div>
-                                    </>
-                                )}
-                            </>
+                            <ShopDashboardTab
+                                shopDisplayName={shopDisplayName}
+                                loading={loadingOverview}
+                                summary={summary}
+                                deliveriesToday={deliveriesToday}
+                                recentOrders={recentOrders}
+                                pos7DayTrend={pos7DayTrend}
+                                topSellingProducts={topSellingProducts}
+                                recentPosSales={recentPosSales}
+                                stockWatchlist={stockWatchlist}
+                                confirmingOrderId={confirmingOrderId}
+                                onNavigate={(tab) => setActiveTab(tab)}
+                                onConfirmReceived={handleConfirmReceived}
+                                onReorderOrder={handleReorder}
+                                onReorderStockItem={(distributorId, searchTerm) => {
+                                    setSelectedDistributorId(distributorId);
+                                    setCatalogCategoryId('all');
+                                    setCatalogBrandId('all');
+                                    setCatalogSearch(searchTerm);
+                                    setActiveTab('catalog');
+                                }}
+                            />
                         )}
 
                         {/* ==================== DISTRIBUTORS TAB ==================== */}

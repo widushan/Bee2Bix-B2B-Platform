@@ -671,6 +671,17 @@ class ShopOwnerPortalTest extends TestCase
             ->assertJsonPath('cashflow.net_cash_flow', 1680)
             ->assertJsonPath('wholesale.outstanding_payable', 15000);
 
+        // Dashboard overview returns live POS, Net Profit, 7-day trend, top products & stock watchlist
+        $this->getJson('/shop/api/overview')
+            ->assertOk()
+            ->assertJsonPath('summary.today_pos_revenue', 1800)
+            ->assertJsonPath('summary.today_net_profit', 180)
+            ->assertJsonPath('summary.shop_products_count', 1)
+            ->assertJsonCount(7, 'pos_7day_trend')
+            ->assertJsonCount(1, 'recent_pos_sales')
+            ->assertJsonCount(1, 'top_selling_products')
+            ->assertJsonCount(1, 'stock_watchlist');
+
         $this->get('/shop/accounts/export?period=today')->assertOk();
 
         $this->deleteJson('/shop/api/accounts/expenses/' . $expRes->json('expense.id'))
