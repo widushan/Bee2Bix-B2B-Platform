@@ -16,10 +16,16 @@ class ShopProduct extends Model
         'category_name',
         'brand_name',
         'size_with_dimension',
+        'base_unit_label',
         'image',
         'stock_quantity',
         'retail_price',
         'discount_per_item',
+        'allow_sub_unit_sale',
+        'sub_unit_name',
+        'sub_units_per_unit',
+        'sub_unit_retail_price',
+        'sub_unit_discount',
         'last_buying_cost',
         'low_stock_alert',
         'notes',
@@ -28,9 +34,13 @@ class ShopProduct extends Model
     protected function casts(): array
     {
         return [
-            'stock_quantity' => 'decimal:2',
+            'stock_quantity' => 'decimal:4',
             'retail_price' => 'decimal:2',
             'discount_per_item' => 'decimal:2',
+            'allow_sub_unit_sale' => 'boolean',
+            'sub_units_per_unit' => 'decimal:2',
+            'sub_unit_retail_price' => 'decimal:2',
+            'sub_unit_discount' => 'decimal:2',
             'last_buying_cost' => 'decimal:2',
             'low_stock_alert' => 'decimal:2',
         ];
@@ -58,8 +68,62 @@ class ShopProduct extends Model
 
     public function syncStockFromBatches(): void
     {
-        $total = (float) $this->batches()->sum('remaining_quantity');
-        $this->update(['stock_quantity' => round(max(0, $total), 2)]);
+        $total = round(max(0.0, (float) $this->batches()->sum('remaining_quantity')), 4);
+        if ($total < 0.0005) {
+            $total = 0.0;
+        }
+        $this->update(['stock_quantity' => $total]);
+    }
+
+    public function hasSubUnit(): bool
+    {
+        return (bool) $this->allow_sub_unit_sale
+            && filled($this->sub_unit_name)
+            && (float) $this->sub_units_per_unit > 1.0;
+    }
+
+    public function resolvedBaseUnitLabel(): string
+    {
+        if (filled($this->base_unit_label)) {
+            return trim((string) $this->base_unit_label);
+        }
+
+        $sizeDim = trim((string) ($this->size_with_dimension ?? ''));
+        if ($sizeDim !== '' && preg_match('/\b(kg|g|l|ml|card|box|pack|bottle|tin|strip|piece)\b/i', $sizeDim, $m)) {
+            return $m[1];
+        }
+
+        return 'Unit';
+    }
+
+    public function formatStockBreakdown(): string
+    {
+        $stock = max(0.0, (float) $this->stock_quantity);
+        $baseLabel = $this->resolvedBaseUnitLabel();
+
+        if ($this->hasSubUnit()) {
+            $ratio = (int) round((float) $this->sub_units_per_unit);
+            $subLabel = trim((string) $this->sub_unit_name);
+            $totalSub = (int) round($stock * $ratio);
+            $whole = $ratio > 0 ? intdiv($totalSub, $ratio) : 0;
+            $rem = $ratio > 0 ? ($totalSub % $ratio) : 0;
+
+            if ($whole > 0 && $rem > 0) {
+                return "{$whole} {$baseLabel} + {$rem} {$subLabel}";
+            }
+            if ($whole > 0) {
+                return "{$whole} {$baseLabel}";
+            }
+            if ($rem > 0) {
+                return "{$rem} {$subLabel}";
+            }
+
+            return "0 {$baseLabel}";
+        }
+
+        $fmt = rtrim(rtrim(number_format($stock, 3, '.', ''), '0'), '.');
+
+        return "{$fmt} {$baseLabel}";
     }
 
     public static function generateProductCode(int $userId): string

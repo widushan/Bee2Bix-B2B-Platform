@@ -23,10 +23,29 @@ import {
 } from './types';
 
 interface BillLine {
+    lineKey: string;
     product: PosProduct;
+    soldAsSubUnit: boolean;
+    unitLabel: string;
     quantity: number;
     unitPrice: number;
     discountPerItem: number;
+}
+
+function hasSubUnitOption(product: PosProduct): boolean {
+    return (
+        Boolean(product.allow_sub_unit_sale) &&
+        Boolean(product.sub_unit_name) &&
+        Number(product.sub_units_per_unit || 1) > 1
+    );
+}
+
+function isKgOrLitreProduct(product: PosProduct): 'kg' | 'l' | null {
+    const base = (product.base_unit_label || '').trim().toLowerCase();
+    const dim = (product.size_with_dimension || '').trim().toLowerCase();
+    if (base === 'kg' || /\bkg\b/.test(dim)) return 'kg';
+    if (base === 'l' || /\bl\b/.test(dim)) return 'l';
+    return null;
 }
 
 interface ShopPosTabProps {
@@ -70,39 +89,84 @@ export function ShopPosTab({
         );
     }, [products, query]);
 
-    const addProductToBill = (product: PosProduct) => {
+    const getProductBaseUsedInBill = (
+        productId: number,
+        excludeLineKey?: string,
+        sourceLines: BillLine[] = lines
+    ): number => {
+        let used = 0;
+        for (const l of sourceLines) {
+            if (l.product.id !== productId || l.lineKey === excludeLineKey) continue;
+            const ratio = l.soldAsSubUnit
+                ? Math.max(1, Number(l.product.sub_units_per_unit || 1))
+                : 1;
+            used += l.quantity / ratio;
+        }
+        return used;
+    };
+
+    const addProductToBill = (product: PosProduct, soldAsSubUnit = false) => {
         if (product.stock_quantity <= 0) {
             showToast('error', `${product.name} is currently out of stock.`);
             return;
         }
 
-        const existing = lines.find((l) => l.product.id === product.id);
+        const useSub = soldAsSubUnit && hasSubUnitOption(product);
+        const lineKey = `${product.id}:${useSub ? 'sub' : 'main'}`;
+        const ratio = useSub ? Math.max(1, Number(product.sub_units_per_unit || 1)) : 1;
+        const unitLabel = useSub
+            ? product.sub_unit_name || 'Sub'
+            : product.base_unit_label || 'Unit';
+        const stepBase = 1 / ratio;
+
+        const currentBaseUsed = getProductBaseUsedInBill(product.id);
+        if (currentBaseUsed + stepBase > product.stock_quantity + 0.0005) {
+            showToast(
+                'error',
+                `Only ${product.stock_breakdown || formatQty(product.stock_quantity)} of ${product.name} available.`
+            );
+            return;
+        }
+
+        const existing = lines.find((l) => l.lineKey === lineKey);
         if (existing) {
-            if (existing.quantity + 1 > product.stock_quantity) {
-                showToast('error', `Only ${formatQty(product.stock_quantity)} units of ${product.name} available.`);
-                return;
-            }
             setLines((prev) =>
                 prev.map((l) =>
-                    l.product.id === product.id
-                        ? { ...l, quantity: l.quantity + 1 }
-                        : l
+                    l.lineKey === lineKey ? { ...l, quantity: l.quantity + 1 } : l
                 )
             );
             return;
         }
 
-        const defaultPrice =
-            product.retail_price > 0 ? product.retail_price : product.last_buying_cost;
+        const defaultPrice = useSub
+            ? Number(product.sub_unit_retail_price || 0) > 0
+                ? Number(product.sub_unit_retail_price)
+                : Math.round(
+                      ((product.retail_price > 0
+                          ? product.retail_price
+                          : product.last_buying_cost) /
+                          ratio) *
+                          100
+                  ) / 100
+            : product.retail_price > 0
+              ? product.retail_price
+              : product.last_buying_cost;
+
         const defaultDiscPerItem = Math.min(
             defaultPrice,
-            Math.max(0, Number(product.discount_per_item || 0))
+            Math.max(
+                0,
+                Number(useSub ? product.sub_unit_discount || 0 : product.discount_per_item || 0)
+            )
         );
 
         setLines((prev) => [
             ...prev,
             {
+                lineKey,
                 product,
+                soldAsSubUnit: useSub,
+                unitLabel,
                 quantity: 1,
                 unitPrice: defaultPrice,
                 discountPerItem: defaultDiscPerItem,
@@ -138,15 +202,29 @@ export function ShopPosTab({
     };
 
     const updateLine = (
-        productId: number,
+        lineKey: string,
         patch: Partial<Pick<BillLine, 'quantity' | 'unitPrice' | 'discountPerItem'>>
     ) => {
         setLines((prev) =>
             prev.map((line) => {
-                if (line.product.id !== productId) return line;
+                if (line.lineKey !== lineKey) return line;
+                const ratio = line.soldAsSubUnit
+                    ? Math.max(1, Number(line.product.sub_units_per_unit || 1))
+                    : 1;
+                const otherBaseUsed = getProductBaseUsedInBill(
+                    line.product.id,
+                    line.lineKey,
+                    prev
+                );
+                const maxAllowedQty = Math.max(
+                    0.001,
+                    Math.round((line.product.stock_quantity - otherBaseUsed) * ratio * 1000) /
+                        1000
+                );
+
                 const nextQty =
                     patch.quantity !== undefined
-                        ? Math.max(0.01, Math.min(patch.quantity, line.product.stock_quantity))
+                        ? Math.max(0.001, Math.min(patch.quantity, maxAllowedQty))
                         : line.quantity;
                 const nextPrice =
                     patch.unitPrice !== undefined ? Math.max(0, patch.unitPrice) : line.unitPrice;
@@ -165,8 +243,8 @@ export function ShopPosTab({
         );
     };
 
-    const removeLine = (productId: number) => {
-        setLines((prev) => prev.filter((l) => l.product.id !== productId));
+    const removeLine = (lineKey: string) => {
+        setLines((prev) => prev.filter((l) => l.lineKey !== lineKey));
     };
 
     const totals = useMemo(() => {
@@ -241,6 +319,7 @@ export function ShopPosTab({
                 notes: notes.trim() || null,
                 items: lines.map((l) => ({
                     shop_product_id: l.product.id,
+                    sold_as_sub_unit: l.soldAsSubUnit,
                     quantity: l.quantity,
                     unit_price: l.unitPrice,
                     discount_amount: Math.round(l.discountPerItem * l.quantity * 100) / 100,
@@ -329,25 +408,33 @@ export function ShopPosTab({
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
                             {filteredProducts.map((product) => {
                                 const outOfStock = product.stock_quantity <= 0;
-                                const inBill = lines.find((l) => l.product.id === product.id);
+                                const subEnabled = hasSubUnitOption(product);
+                                const mainInBill = lines.find(
+                                    (l) => l.lineKey === `${product.id}:main`
+                                );
+                                const subInBill = lines.find(
+                                    (l) => l.lineKey === `${product.id}:sub`
+                                );
+                                const anyInBill = Boolean(mainInBill || subInBill);
                                 const priceDisplay =
                                     product.retail_price > 0
                                         ? product.retail_price
                                         : product.last_buying_cost;
+                                const baseLabel = product.base_unit_label || 'Unit';
 
                                 return (
-                                    <button
+                                    <div
                                         key={product.id}
-                                        type="button"
-                                        disabled={outOfStock}
-                                        onClick={() => addProductToBill(product)}
                                         className={`group flex flex-col justify-between rounded-2xl border bg-white p-3.5 text-left shadow-xs transition ${
-                                            inBill
+                                            anyInBill
                                                 ? 'border-honey ring-2 ring-honey/35'
                                                 : 'border-navy/10 hover:border-honey hover:shadow-md'
-                                        } disabled:cursor-not-allowed disabled:opacity-45`}
+                                        } ${outOfStock ? 'opacity-50' : ''}`}
                                     >
-                                        <div>
+                                        <div
+                                            onClick={() => !outOfStock && addProductToBill(product, false)}
+                                            className={outOfStock ? 'cursor-not-allowed' : 'cursor-pointer'}
+                                        >
                                             <div className="flex items-start justify-between gap-2">
                                                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F4F7F9] p-1">
                                                     {product.image ? (
@@ -361,7 +448,7 @@ export function ShopPosTab({
                                                     )}
                                                 </div>
                                                 <span
-                                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold text-right ${
                                                         outOfStock
                                                             ? 'bg-rose-50 text-rose-700'
                                                             : product.stock_quantity <= product.low_stock_alert
@@ -369,7 +456,9 @@ export function ShopPosTab({
                                                               : 'bg-emerald-50 text-emerald-700'
                                                     }`}
                                                 >
-                                                    Qty: {formatQty(product.stock_quantity)}
+                                                    {subEnabled && product.stock_breakdown
+                                                        ? product.stock_breakdown
+                                                        : `Qty: ${formatQty(product.stock_quantity)}`}
                                                 </span>
                                             </div>
 
@@ -391,32 +480,68 @@ export function ShopPosTab({
                                             </div>
                                         </div>
 
-                                        <div className="mt-3 flex items-center justify-between border-t border-light-grey pt-2">
-                                            <div>
-                                                <div className="font-heading text-sm font-extrabold text-navy">
-                                                    {formatLkr(priceDisplay)}
+                                        <div className="mt-3 border-t border-light-grey pt-2 space-y-2">
+                                            <div className="flex items-center justify-between gap-1">
+                                                <div>
+                                                    <div className="font-heading text-sm font-extrabold text-navy">
+                                                        {formatLkr(priceDisplay)}
+                                                        {subEnabled && (
+                                                            <span className="text-[10px] font-normal text-navy/60">
+                                                                {' '}/ {baseLabel}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    {subEnabled ? (
+                                                        <div className="text-[10px] font-bold text-sky-700">
+                                                            {formatLkr(product.sub_unit_retail_price ?? 0)} / {product.sub_unit_name}
+                                                        </div>
+                                                    ) : product.discount_per_item > 0 ? (
+                                                        <div className="text-[9.5px] font-bold text-emerald-700">
+                                                            -{formatLkr(product.discount_per_item)} disc/item
+                                                        </div>
+                                                    ) : product.retail_price <= 0 ? (
+                                                        <div className="text-[9.5px] font-semibold text-amber-700">
+                                                            Cost fallback (edit on bill)
+                                                        </div>
+                                                    ) : null}
                                                 </div>
-                                                {product.discount_per_item > 0 ? (
-                                                    <div className="text-[9.5px] font-bold text-emerald-700">
-                                                        -{formatLkr(product.discount_per_item)} disc/item
-                                                    </div>
-                                                ) : product.retail_price <= 0 ? (
-                                                    <div className="text-[9.5px] font-semibold text-amber-700">
-                                                        Cost fallback (edit on bill)
-                                                    </div>
-                                                ) : null}
+
+                                                {!subEnabled && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={outOfStock}
+                                                        onClick={() => addProductToBill(product, false)}
+                                                        className="flex h-7 min-w-[28px] items-center justify-center rounded-lg bg-navy px-2 font-heading text-[11px] font-extrabold text-honey hover:bg-honey hover:text-navy-dark transition disabled:opacity-40"
+                                                    >
+                                                        {mainInBill ? `×${formatQty(mainInBill.quantity)}` : <Plus className="h-3.5 w-3.5" />}
+                                                    </button>
+                                                )}
                                             </div>
-                                            {inBill ? (
-                                                <span className="rounded-lg bg-honey px-2 py-0.5 font-heading text-[11px] font-extrabold text-navy-dark">
-                                                    ×{formatQty(inBill.quantity)}
-                                                </span>
-                                            ) : (
-                                                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-navy text-honey group-hover:bg-honey group-hover:text-navy-dark transition">
-                                                    <Plus className="h-3.5 w-3.5" />
-                                                </span>
+
+                                            {subEnabled && (
+                                                <div className="grid grid-cols-2 gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        disabled={outOfStock}
+                                                        onClick={() => addProductToBill(product, false)}
+                                                        className="rounded-lg bg-navy px-2 py-1.5 font-heading text-[10.5px] font-bold text-white hover:bg-navy-light disabled:opacity-40"
+                                                    >
+                                                        + {baseLabel}
+                                                        {mainInBill ? ` (${formatQty(mainInBill.quantity)})` : ''}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={outOfStock}
+                                                        onClick={() => addProductToBill(product, true)}
+                                                        className="rounded-lg bg-honey px-2 py-1.5 font-heading text-[10.5px] font-extrabold text-navy-dark hover:bg-honey-light disabled:opacity-40"
+                                                    >
+                                                        + {product.sub_unit_name}
+                                                        {subInBill ? ` (${formatQty(subInBill.quantity)})` : ''}
+                                                    </button>
+                                                </div>
                                             )}
                                         </div>
-                                    </button>
+                                    </div>
                                 );
                             })}
                         </div>
@@ -459,22 +584,35 @@ export function ShopPosTab({
                                     0,
                                     line.quantity * line.unitPrice - lineDiscountTotal
                                 );
+                                const weightType = !line.soldAsSubUnit
+                                    ? isKgOrLitreProduct(line.product)
+                                    : null;
                                 return (
-                                    <div key={line.product.id} className="py-3 space-y-2">
+                                    <div key={line.lineKey} className="py-3 space-y-2">
                                         <div className="flex items-start justify-between gap-2">
                                             <div className="min-w-0">
-                                                <div className="font-heading text-xs font-extrabold text-navy truncate">
-                                                    {line.product.name}
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="font-heading text-xs font-extrabold text-navy truncate">
+                                                        {line.product.name}
+                                                    </span>
+                                                    <span
+                                                        className={`shrink-0 rounded px-1.5 py-0.5 font-heading text-[9.5px] font-extrabold uppercase ${
+                                                            line.soldAsSubUnit
+                                                                ? 'bg-honey text-navy-dark'
+                                                                : 'bg-navy/10 text-navy'
+                                                        }`}
+                                                    >
+                                                        {line.unitLabel}
+                                                    </span>
                                                 </div>
                                                 <div className="text-[10px] text-navy/55">
                                                     {line.product.product_code ? `${line.product.product_code} • ` : ''}
-                                                    Shelf: {formatQty(line.product.stock_quantity)} • Cost:{' '}
-                                                    {formatLkr(line.product.last_buying_cost)}
+                                                    Shelf: {line.product.stock_breakdown || formatQty(line.product.stock_quantity)}
                                                 </div>
                                             </div>
                                             <button
                                                 type="button"
-                                                onClick={() => removeLine(line.product.id)}
+                                                onClick={() => removeLine(line.lineKey)}
                                                 className="text-rose-500 hover:text-rose-700"
                                                 aria-label="Remove line"
                                             >
@@ -482,19 +620,58 @@ export function ShopPosTab({
                                             </button>
                                         </div>
 
+                                        {/* Quick-Weight Chips for Bulk kg / L products */}
+                                        {weightType && (
+                                            <div className="flex flex-wrap gap-1">
+                                                {(
+                                                    weightType === 'kg'
+                                                        ? [
+                                                              [0.1, '100g'],
+                                                              [0.25, '250g'],
+                                                              [0.5, '500g'],
+                                                              [1, '1kg'],
+                                                              [2, '2kg'],
+                                                          ]
+                                                        : [
+                                                              [0.1, '100ml'],
+                                                              [0.25, '250ml'],
+                                                              [0.5, '500ml'],
+                                                              [1, '1L'],
+                                                          ]
+                                                ).map(([val, lbl]) => (
+                                                    <button
+                                                        key={lbl as string}
+                                                        type="button"
+                                                        onClick={() =>
+                                                            updateLine(line.lineKey, {
+                                                                quantity: val as number,
+                                                            })
+                                                        }
+                                                        className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition ${
+                                                            Math.abs(line.quantity - (val as number)) < 0.001
+                                                                ? 'border-navy bg-navy text-honey'
+                                                                : 'border-navy/15 bg-white text-navy hover:border-honey'
+                                                        }`}
+                                                    >
+                                                        {lbl}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+
                                         <div className="grid grid-cols-12 gap-1.5 items-end">
                                             {/* Qty Stepper */}
                                             <div className="col-span-3">
                                                 <label className="mb-0.5 block text-[9.5px] font-bold uppercase text-navy/60">
-                                                    Qty
+                                                    Qty ({line.unitLabel})
                                                 </label>
                                                 <div className="flex items-center overflow-hidden rounded-lg border border-navy/15 bg-[#FAFBFD]">
                                                     <button
                                                         type="button"
                                                         onClick={() =>
                                                             line.quantity <= 1
-                                                                ? removeLine(line.product.id)
-                                                                : updateLine(line.product.id, {
+                                                                ? removeLine(line.lineKey)
+                                                                : updateLine(line.lineKey, {
                                                                       quantity: line.quantity - 1,
                                                                   })
                                                         }
@@ -504,12 +681,11 @@ export function ShopPosTab({
                                                     </button>
                                                     <input
                                                         type="number"
-                                                        min="0.01"
+                                                        min="0.001"
                                                         step="any"
-                                                        max={line.product.stock_quantity}
                                                         value={line.quantity}
                                                         onChange={(e) =>
-                                                            updateLine(line.product.id, {
+                                                            updateLine(line.lineKey, {
                                                                 quantity: Number(e.target.value || 1),
                                                             })
                                                         }
@@ -518,7 +694,7 @@ export function ShopPosTab({
                                                     <button
                                                         type="button"
                                                         onClick={() =>
-                                                            updateLine(line.product.id, {
+                                                            updateLine(line.lineKey, {
                                                                 quantity: line.quantity + 1,
                                                             })
                                                         }
@@ -540,7 +716,7 @@ export function ShopPosTab({
                                                     step="0.01"
                                                     value={line.unitPrice}
                                                     onChange={(e) =>
-                                                        updateLine(line.product.id, {
+                                                        updateLine(line.lineKey, {
                                                             unitPrice: Number(e.target.value || 0),
                                                         })
                                                     }
@@ -551,7 +727,7 @@ export function ShopPosTab({
                                             {/* Editable Discount per Item */}
                                             <div className="col-span-3">
                                                 <label className="mb-0.5 block text-[9.5px] font-bold uppercase text-emerald-700">
-                                                    Disc / Item
+                                                    Disc / {line.unitLabel}
                                                 </label>
                                                 <input
                                                     type="number"
@@ -560,7 +736,7 @@ export function ShopPosTab({
                                                     max={line.unitPrice}
                                                     value={line.discountPerItem}
                                                     onChange={(e) =>
-                                                        updateLine(line.product.id, {
+                                                        updateLine(line.lineKey, {
                                                             discountPerItem: Number(e.target.value || 0),
                                                         })
                                                     }

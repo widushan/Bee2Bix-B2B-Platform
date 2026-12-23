@@ -13,7 +13,10 @@ class ShopSaleItem extends Model
         'product_code',
         'barcode',
         'product_name',
+        'sold_as_sub_unit',
+        'unit_label',
         'quantity',
+        'base_quantity',
         'unit_price',
         'unit_cost',
         'discount_amount',
@@ -25,7 +28,9 @@ class ShopSaleItem extends Model
     protected function casts(): array
     {
         return [
-            'quantity' => 'decimal:2',
+            'sold_as_sub_unit' => 'boolean',
+            'quantity' => 'decimal:4',
+            'base_quantity' => 'decimal:4',
             'unit_price' => 'decimal:2',
             'unit_cost' => 'decimal:2',
             'discount_amount' => 'decimal:2',

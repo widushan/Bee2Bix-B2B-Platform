@@ -308,6 +308,7 @@ class ShopPortalController extends Controller
                     'name' => $sp->name,
                     'product_code' => $sp->product_code,
                     'stock_quantity' => (float) $sp->stock_quantity,
+                    'stock_breakdown' => $sp->formatStockBreakdown(),
                     'low_stock_alert' => (float) $sp->low_stock_alert,
                     'is_low_stock' => (float) $sp->stock_quantity <= (float) $sp->low_stock_alert,
                     'retail_price' => (float) $sp->retail_price,
@@ -990,11 +991,18 @@ class ShopPortalController extends Controller
                 'category_name' => $sp->category_name ?: 'General',
                 'brand_name' => $sp->brand_name,
                 'size_with_dimension' => $sp->size_with_dimension ?: '',
+                'base_unit_label' => $sp->resolvedBaseUnitLabel(),
                 'image' => $this->publicUrl($sp->image),
                 'stock_quantity' => $stockQty,
+                'stock_breakdown' => $sp->formatStockBreakdown(),
                 'last_buying_cost' => $lastCost,
                 'retail_price' => $retailPrice,
                 'discount_per_item' => $discountPerItem,
+                'allow_sub_unit_sale' => (bool) $sp->allow_sub_unit_sale,
+                'sub_unit_name' => $sp->sub_unit_name,
+                'sub_units_per_unit' => (float) $sp->sub_units_per_unit,
+                'sub_unit_retail_price' => (float) $sp->sub_unit_retail_price,
+                'sub_unit_discount' => (float) $sp->sub_unit_discount,
                 'profit_per_unit' => $retailPrice > 0 ? round($netRetailPrice - $lastCost, 2) : null,
                 'low_stock_alert' => $lowAlert,
                 'is_low_stock' => $stockQty <= $lowAlert,
@@ -1061,8 +1069,14 @@ class ShopPortalController extends Controller
                     ->where(fn ($q) => $q->where('user_id', $user->id))
                     ->ignore($shopProduct->id),
             ],
+            'base_unit_label' => ['nullable', 'string', 'max:40'],
             'retail_price' => ['required', 'numeric', 'min:0'],
             'discount_per_item' => ['nullable', 'numeric', 'min:0'],
+            'allow_sub_unit_sale' => ['nullable', 'boolean'],
+            'sub_unit_name' => ['nullable', 'required_if:allow_sub_unit_sale,true,1', 'string', 'max:40'],
+            'sub_units_per_unit' => ['nullable', 'numeric', 'min:1'],
+            'sub_unit_retail_price' => ['nullable', 'numeric', 'min:0'],
+            'sub_unit_discount' => ['nullable', 'numeric', 'min:0'],
             'low_stock_alert' => ['required', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
@@ -1074,12 +1088,25 @@ class ShopPortalController extends Controller
         $retailPrice = round((float) $validated['retail_price'], 2);
         $discountPerItem = round(min($retailPrice > 0 ? $retailPrice : PHP_FLOAT_MAX, max(0, (float) ($validated['discount_per_item'] ?? 0))), 2);
 
+        $allowSubUnit = (bool) ($validated['allow_sub_unit_sale'] ?? false);
+        $subUnitsPerUnit = $allowSubUnit ? max(2.0, round((float) ($validated['sub_units_per_unit'] ?? 1), 2)) : 1.0;
+        $subUnitPrice = $allowSubUnit ? round(max(0, (float) ($validated['sub_unit_retail_price'] ?? 0)), 2) : 0.0;
+        $subUnitDiscount = $allowSubUnit
+            ? round(min($subUnitPrice > 0 ? $subUnitPrice : PHP_FLOAT_MAX, max(0, (float) ($validated['sub_unit_discount'] ?? 0))), 2)
+            : 0.0;
+
         $shopProduct->update([
             'name' => trim($validated['name']),
             'product_code' => $productCode,
             'barcode' => $barcode,
+            'base_unit_label' => filled($validated['base_unit_label'] ?? null) ? trim((string) $validated['base_unit_label']) : null,
             'retail_price' => $retailPrice,
             'discount_per_item' => $discountPerItem,
+            'allow_sub_unit_sale' => $allowSubUnit,
+            'sub_unit_name' => $allowSubUnit && filled($validated['sub_unit_name'] ?? null) ? trim((string) $validated['sub_unit_name']) : null,
+            'sub_units_per_unit' => $subUnitsPerUnit,
+            'sub_unit_retail_price' => $subUnitPrice,
+            'sub_unit_discount' => $subUnitDiscount,
             'low_stock_alert' => round((float) $validated['low_stock_alert'], 2),
             'notes' => $validated['notes'] ?? null,
         ]);

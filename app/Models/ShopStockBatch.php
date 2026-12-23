@@ -25,8 +25,8 @@ class ShopStockBatch extends Model
     protected function casts(): array
     {
         return [
-            'received_quantity' => 'decimal:2',
-            'remaining_quantity' => 'decimal:2',
+            'received_quantity' => 'decimal:4',
+            'remaining_quantity' => 'decimal:4',
             'unit_cost' => 'decimal:2',
             'received_date' => 'date',
             'expiry_date' => 'date',

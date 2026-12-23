@@ -449,7 +449,10 @@ export function ShopSalesTab({
                                                         </div>
                                                     )}
                                                 </td>
-                                                <td className="px-3 py-2 text-right">{formatQty(item.quantity)}</td>
+                                                <td className="px-3 py-2 text-right">
+                                                    {formatQty(item.quantity)}
+                                                    {item.unit_label && item.unit_label !== 'Unit' ? ` ${item.unit_label}` : ''}
+                                                </td>
                                                 <td className="px-3 py-2 text-right">{formatLkr(item.unit_price)}</td>
                                                 <td className="px-3 py-2 text-right text-navy/65">{formatLkr(item.unit_cost)}</td>
                                                 <td className="px-3 py-2 text-right font-bold text-navy">{formatLkr(item.line_total)}</td>

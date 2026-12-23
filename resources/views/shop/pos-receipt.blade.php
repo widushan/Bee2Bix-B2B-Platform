@@ -305,7 +305,12 @@
                                     </div>
                                 @endif
                             </td>
-                            <td class="num">{{ rtrim(rtrim(number_format((float) $item->quantity, 2, '.', ''), '0'), '.') }}</td>
+                            <td class="num">
+                                {{ rtrim(rtrim(number_format((float) $item->quantity, 3, '.', ''), '0'), '.') }}
+                                @if ($item->unit_label && strtolower($item->unit_label) !== 'unit')
+                                    <span style="font-size: 9.5px; color: #475569;">{{ $item->unit_label }}</span>
+                                @endif
+                            </td>
                             <td class="num">{{ number_format((float) $item->unit_price, 2) }}</td>
                             <td class="num" style="font-weight: 700;">{{ number_format((float) $item->line_total, 2) }}</td>
                         </tr>

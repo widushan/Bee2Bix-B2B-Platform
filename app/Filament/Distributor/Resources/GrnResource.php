@@ -234,9 +234,14 @@ class GrnResource extends DistributorResourceBase
                     ->columnSpan(3),
 
                 TextInput::make('items_per_pack')
-                    ->label(fn (Get $get): string => match ($get('packaging_type')) {
-                        'unit', null => 'Items / Unit',
-                        default => 'Items per ' . (Bee2BixConstants::PACKAGING_TYPES[$get('packaging_type')] ?? 'Pack'),
+                    ->label(function (Get $get): string {
+                        $dim = strtolower(trim((string) ($get('measurement_label') ?? '')));
+                        $unitWord = in_array($dim, ['kg', 'l'], true) ? strtoupper($dim) : 'Items';
+                        $type = $get('packaging_type');
+
+                        return (! $type || $type === 'unit')
+                            ? "{$unitWord} / Unit"
+                            : "{$unitWord} per " . (Bee2BixConstants::PACKAGING_TYPES[$type] ?? 'Pack');
                     })
                     ->numeric()
                     ->minValue(1)

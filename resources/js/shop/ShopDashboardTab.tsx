@@ -604,7 +604,7 @@ export function ShopDashboardTab({
                                                               : 'border-emerald-200 bg-emerald-50 text-emerald-700'
                                                     }`}
                                                 >
-                                                    {formatQty(item.stock_quantity)} left
+                                                    {item.stock_breakdown || `${formatQty(item.stock_quantity)} left`}
                                                 </span>
                                                 {item.best_distributor && (
                                                     <button

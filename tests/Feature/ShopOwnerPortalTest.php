@@ -695,4 +695,114 @@ class ShopOwnerPortalTest extends TestCase
 
         $this->assertEquals(24.0, (float) $sp->fresh()->stock_quantity);
     }
+
+    public function test_sub_unit_loose_selling_panadol_card_and_tablets_on_same_bill_and_exact_restock(): void
+    {
+        [, $dist] = $this->createDistributor('pharma@sub.lk', 'Med Way');
+
+        $shopUser = User::create([
+            'name' => 'Jude Perera',
+            'email' => 'jude@sub.lk',
+            'password' => Hash::make('Shop@#2027'),
+            'role' => User::ROLE_SHOP_OWNER,
+            'is_active' => true,
+        ]);
+
+        Shop::create([
+            'distributor_id' => $dist->id,
+            'user_id' => $shopUser->id,
+            'shop_name' => 'Jude Grocery Mart',
+            'owner_name' => 'Jude Perera',
+            'contact_no' => '+94 77 123 4567',
+            'location' => 'Colombo',
+            'email' => 'jude@sub.lk',
+            'credit_limit' => 100000,
+            'credit_balance' => 0,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        // 20 Cards of Panadol @ buying cost LKR 48 / Card
+        $panadol = ShopProduct::create([
+            'user_id' => $shopUser->id,
+            'product_code' => 'PAN-12',
+            'name' => 'Panadol (12s Card)',
+            'stock_quantity' => 20,
+            'retail_price' => 65,
+            'last_buying_cost' => 48,
+            'low_stock_alert' => 5,
+        ]);
+
+        ShopStockBatch::create([
+            'user_id' => $shopUser->id,
+            'shop_product_id' => $panadol->id,
+            'distributor_id' => $dist->id,
+            'order_number' => 'ORD-PAN-01',
+            'distributor_name' => 'Med Way',
+            'received_quantity' => 20,
+            'remaining_quantity' => 20,
+            'unit_cost' => 48,
+            'received_date' => now()->toDateString(),
+        ]);
+
+        $this->actingAs($shopUser);
+
+        // 1. Enable Loose / Sub-Unit Selling: 1 Card = 12 Tablets @ LKR 6 / Tablet
+        $this->patchJson("/shop/api/stock/{$panadol->id}", [
+            'name' => 'Panadol (12s Card)',
+            'product_code' => 'PAN-12',
+            'base_unit_label' => 'Card',
+            'retail_price' => 65,
+            'discount_per_item' => 0,
+            'allow_sub_unit_sale' => true,
+            'sub_unit_name' => 'Tablet',
+            'sub_units_per_unit' => 12,
+            'sub_unit_retail_price' => 6,
+            'sub_unit_discount' => 0,
+            'low_stock_alert' => 5,
+        ])->assertOk();
+
+        // 2. Sell 2 Cards (LKR 130) + 4 Tablets (LKR 24) = LKR 154 on the SAME bill
+        $res = $this->postJson('/shop/api/pos/sales', [
+            'payment_method' => 'cash',
+            'amount_tendered' => 200,
+            'items' => [
+                [
+                    'shop_product_id' => $panadol->id,
+                    'sold_as_sub_unit' => false,
+                    'quantity' => 2,
+                    'unit_price' => 65,
+                    'discount_amount' => 0,
+                ],
+                [
+                    'shop_product_id' => $panadol->id,
+                    'sold_as_sub_unit' => true,
+                    'quantity' => 4,
+                    'unit_price' => 6,
+                    'discount_amount' => 0,
+                ],
+            ],
+        ])->assertCreated()
+            ->assertJsonPath('sale.total_amount', 154)
+            ->assertJsonPath('sale.cost_total', 112)
+            ->assertJsonPath('sale.profit_total', 42);
+
+        // Shelf stock must now display "17 Card + 8 Tablet"
+        $panadol->refresh();
+        $this->assertSame('17 Card + 8 Tablet', $panadol->formatStockBreakdown());
+
+        // Receipt renders both "Card" and "Tablet" labels cleanly
+        $saleId = $res->json('sale.id');
+        $this->get(route('shop.pos.receipt', ['sale' => $saleId]))
+            ->assertOk()
+            ->assertSee('Card')
+            ->assertSee('Tablet');
+
+        // 3. Void bill with restock restores EXACTLY "20 Card"
+        $this->postJson("/shop/api/pos/sales/{$saleId}/void", [
+            'restock' => true,
+            'reason' => 'Refund test',
+        ])->assertOk();
+
+        $this->assertSame('20 Card', $panadol->fresh()->formatStockBreakdown());
+    }
 }

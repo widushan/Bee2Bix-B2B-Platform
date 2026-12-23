@@ -198,6 +198,7 @@ export interface DashboardStockWatchItem {
     name: string;
     product_code: string | null;
     stock_quantity: number;
+    stock_breakdown?: string;
     low_stock_alert: number;
     is_low_stock: boolean;
     retail_price: number;
@@ -250,11 +251,18 @@ export interface ShopStockProduct {
     category_name: string;
     brand_name: string | null;
     size_with_dimension: string;
+    base_unit_label?: string;
     image: string | null;
     stock_quantity: number;
+    stock_breakdown?: string;
     last_buying_cost: number;
     retail_price: number;
     discount_per_item: number;
+    allow_sub_unit_sale?: boolean;
+    sub_unit_name?: string | null;
+    sub_units_per_unit?: number;
+    sub_unit_retail_price?: number;
+    sub_unit_discount?: number;
     profit_per_unit: number | null;
     low_stock_alert: number;
     is_low_stock: boolean;
@@ -281,10 +289,17 @@ export interface PosProduct {
     category_name: string;
     brand_name: string | null;
     size_with_dimension: string;
+    base_unit_label?: string;
     image: string | null;
     stock_quantity: number;
+    stock_breakdown?: string;
     retail_price: number;
     discount_per_item: number;
+    allow_sub_unit_sale?: boolean;
+    sub_unit_name?: string | null;
+    sub_units_per_unit?: number;
+    sub_unit_retail_price?: number;
+    sub_unit_discount?: number;
     last_buying_cost: number;
     low_stock_alert: number;
 }
@@ -295,6 +310,8 @@ export interface PosSaleItemRecord {
     product_code: string | null;
     barcode: string | null;
     product_name: string;
+    sold_as_sub_unit?: boolean;
+    unit_label?: string;
     quantity: number;
     unit_price: number;
     unit_cost: number;
