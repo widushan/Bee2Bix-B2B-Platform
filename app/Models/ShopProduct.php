@@ -19,6 +19,7 @@ class ShopProduct extends Model
         'image',
         'stock_quantity',
         'retail_price',
+        'discount_per_item',
         'last_buying_cost',
         'low_stock_alert',
         'notes',
@@ -29,6 +30,7 @@ class ShopProduct extends Model
         return [
             'stock_quantity' => 'decimal:2',
             'retail_price' => 'decimal:2',
+            'discount_per_item' => 'decimal:2',
             'last_buying_cost' => 'decimal:2',
             'low_stock_alert' => 'decimal:2',
         ];

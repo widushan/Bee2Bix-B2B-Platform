@@ -107,6 +107,7 @@ class ShopPosController extends Controller
                 'image' => $this->publicUrl($sp->image),
                 'stock_quantity' => (float) $sp->stock_quantity,
                 'retail_price' => (float) $sp->retail_price,
+                'discount_per_item' => (float) $sp->discount_per_item,
                 'last_buying_cost' => (float) $sp->last_buying_cost,
                 'low_stock_alert' => (float) $sp->low_stock_alert,
             ])

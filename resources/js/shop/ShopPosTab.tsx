@@ -26,7 +26,7 @@ interface BillLine {
     product: PosProduct;
     quantity: number;
     unitPrice: number;
-    discount: number;
+    discountPerItem: number;
 }
 
 interface ShopPosTabProps {
@@ -94,6 +94,10 @@ export function ShopPosTab({
 
         const defaultPrice =
             product.retail_price > 0 ? product.retail_price : product.last_buying_cost;
+        const defaultDiscPerItem = Math.min(
+            defaultPrice,
+            Math.max(0, Number(product.discount_per_item || 0))
+        );
 
         setLines((prev) => [
             ...prev,
@@ -101,7 +105,7 @@ export function ShopPosTab({
                 product,
                 quantity: 1,
                 unitPrice: defaultPrice,
-                discount: 0,
+                discountPerItem: defaultDiscPerItem,
             },
         ]);
     };
@@ -135,7 +139,7 @@ export function ShopPosTab({
 
     const updateLine = (
         productId: number,
-        patch: Partial<Pick<BillLine, 'quantity' | 'unitPrice' | 'discount'>>
+        patch: Partial<Pick<BillLine, 'quantity' | 'unitPrice' | 'discountPerItem'>>
     ) => {
         setLines((prev) =>
             prev.map((line) => {
@@ -146,17 +150,16 @@ export function ShopPosTab({
                         : line.quantity;
                 const nextPrice =
                     patch.unitPrice !== undefined ? Math.max(0, patch.unitPrice) : line.unitPrice;
-                const gross = nextQty * nextPrice;
-                const nextDisc =
-                    patch.discount !== undefined
-                        ? Math.max(0, Math.min(patch.discount, gross))
-                        : Math.min(line.discount, gross);
+                const nextDiscPerItem =
+                    patch.discountPerItem !== undefined
+                        ? Math.max(0, Math.min(patch.discountPerItem, nextPrice))
+                        : Math.min(line.discountPerItem, nextPrice);
 
                 return {
                     ...line,
                     quantity: nextQty,
                     unitPrice: nextPrice,
-                    discount: nextDisc,
+                    discountPerItem: nextDiscPerItem,
                 };
             })
         );
@@ -173,8 +176,9 @@ export function ShopPosTab({
 
         for (const l of lines) {
             const gross = l.quantity * l.unitPrice;
+            const lineDisc = Math.min(gross, l.quantity * l.discountPerItem);
             subtotal += gross;
-            lineDiscounts += l.discount;
+            lineDiscounts += lineDisc;
             totalQty += l.quantity;
         }
 
@@ -239,7 +243,7 @@ export function ShopPosTab({
                     shop_product_id: l.product.id,
                     quantity: l.quantity,
                     unit_price: l.unitPrice,
-                    discount_amount: l.discount,
+                    discount_amount: Math.round(l.discountPerItem * l.quantity * 100) / 100,
                 })),
             });
 
@@ -392,11 +396,15 @@ export function ShopPosTab({
                                                 <div className="font-heading text-sm font-extrabold text-navy">
                                                     {formatLkr(priceDisplay)}
                                                 </div>
-                                                {product.retail_price <= 0 && (
+                                                {product.discount_per_item > 0 ? (
+                                                    <div className="text-[9.5px] font-bold text-emerald-700">
+                                                        -{formatLkr(product.discount_per_item)} disc/item
+                                                    </div>
+                                                ) : product.retail_price <= 0 ? (
                                                     <div className="text-[9.5px] font-semibold text-amber-700">
                                                         Cost fallback (edit on bill)
                                                     </div>
-                                                )}
+                                                ) : null}
                                             </div>
                                             {inBill ? (
                                                 <span className="rounded-lg bg-honey px-2 py-0.5 font-heading text-[11px] font-extrabold text-navy-dark">
@@ -443,9 +451,13 @@ export function ShopPosTab({
                             </div>
                         ) : (
                             lines.map((line) => {
+                                const lineDiscountTotal = Math.min(
+                                    line.quantity * line.unitPrice,
+                                    line.quantity * line.discountPerItem
+                                );
                                 const lineTotal = Math.max(
                                     0,
-                                    line.quantity * line.unitPrice - line.discount
+                                    line.quantity * line.unitPrice - lineDiscountTotal
                                 );
                                 return (
                                     <div key={line.product.id} className="py-3 space-y-2">
@@ -470,9 +482,9 @@ export function ShopPosTab({
                                             </button>
                                         </div>
 
-                                        <div className="grid grid-cols-12 gap-2 items-end">
+                                        <div className="grid grid-cols-12 gap-1.5 items-end">
                                             {/* Qty Stepper */}
-                                            <div className="col-span-4">
+                                            <div className="col-span-3">
                                                 <label className="mb-0.5 block text-[9.5px] font-bold uppercase text-navy/60">
                                                     Qty
                                                 </label>
@@ -486,7 +498,7 @@ export function ShopPosTab({
                                                                       quantity: line.quantity - 1,
                                                                   })
                                                         }
-                                                        className="flex h-7 w-6 shrink-0 items-center justify-center text-navy hover:bg-honey/40"
+                                                        className="flex h-7 w-5 shrink-0 items-center justify-center text-navy hover:bg-honey/40"
                                                     >
                                                         <Minus className="h-3 w-3" />
                                                     </button>
@@ -510,7 +522,7 @@ export function ShopPosTab({
                                                                 quantity: line.quantity + 1,
                                                             })
                                                         }
-                                                        className="flex h-7 w-6 shrink-0 items-center justify-center text-navy hover:bg-honey/40"
+                                                        className="flex h-7 w-5 shrink-0 items-center justify-center text-navy hover:bg-honey/40"
                                                     >
                                                         <Plus className="h-3 w-3" />
                                                     </button>
@@ -518,7 +530,7 @@ export function ShopPosTab({
                                             </div>
 
                                             {/* Editable Selling Price */}
-                                            <div className="col-span-4">
+                                            <div className="col-span-3">
                                                 <label className="mb-0.5 block text-[9.5px] font-bold uppercase text-honey-dark">
                                                     Price (LKR)
                                                 </label>
@@ -532,12 +544,33 @@ export function ShopPosTab({
                                                             unitPrice: Number(e.target.value || 0),
                                                         })
                                                     }
-                                                    className="h-7 w-full rounded-lg border border-honey/70 bg-amber-50/40 px-2 text-right font-heading text-xs font-bold text-navy outline-none focus:border-navy"
+                                                    className="h-7 w-full rounded-lg border border-honey/70 bg-amber-50/40 px-1.5 text-right font-heading text-xs font-bold text-navy outline-none focus:border-navy"
                                                 />
                                             </div>
 
-                                            {/* Line Discount + Total */}
-                                            <div className="col-span-4 text-right">
+                                            {/* Editable Discount per Item */}
+                                            <div className="col-span-3">
+                                                <label className="mb-0.5 block text-[9.5px] font-bold uppercase text-emerald-700">
+                                                    Disc / Item
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    max={line.unitPrice}
+                                                    value={line.discountPerItem}
+                                                    onChange={(e) =>
+                                                        updateLine(line.product.id, {
+                                                            discountPerItem: Number(e.target.value || 0),
+                                                        })
+                                                    }
+                                                    placeholder="0"
+                                                    className="h-7 w-full rounded-lg border border-emerald-300 bg-emerald-50/40 px-1.5 text-right font-heading text-xs font-bold text-emerald-800 outline-none focus:border-navy"
+                                                />
+                                            </div>
+
+                                            {/* Line Total */}
+                                            <div className="col-span-3 text-right">
                                                 <label className="mb-0.5 block text-[9.5px] font-bold uppercase text-navy/60">
                                                     Line Total
                                                 </label>

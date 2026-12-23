@@ -783,6 +783,8 @@ class ShopPortalController extends Controller
             $stockQty = (float) $sp->stock_quantity;
             $lastCost = (float) $sp->last_buying_cost;
             $retailPrice = (float) $sp->retail_price;
+            $discountPerItem = (float) $sp->discount_per_item;
+            $netRetailPrice = max(0.0, round($retailPrice - $discountPerItem, 2));
             $lowAlert = (float) $sp->low_stock_alert;
 
             $stockValueCost = (float) $sp->batches->sum(
@@ -820,7 +822,8 @@ class ShopPortalController extends Controller
                 'stock_quantity' => $stockQty,
                 'last_buying_cost' => $lastCost,
                 'retail_price' => $retailPrice,
-                'profit_per_unit' => $retailPrice > 0 ? round($retailPrice - $lastCost, 2) : null,
+                'discount_per_item' => $discountPerItem,
+                'profit_per_unit' => $retailPrice > 0 ? round($netRetailPrice - $lastCost, 2) : null,
                 'low_stock_alert' => $lowAlert,
                 'is_low_stock' => $stockQty <= $lowAlert,
                 'stock_value_cost' => round($stockValueCost, 2),
@@ -887,6 +890,7 @@ class ShopPortalController extends Controller
                     ->ignore($shopProduct->id),
             ],
             'retail_price' => ['required', 'numeric', 'min:0'],
+            'discount_per_item' => ['nullable', 'numeric', 'min:0'],
             'low_stock_alert' => ['required', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
@@ -895,12 +899,15 @@ class ShopPortalController extends Controller
             ? strtoupper(trim((string) $validated['product_code']))
             : null;
         $barcode = filled($validated['barcode'] ?? null) ? trim((string) $validated['barcode']) : null;
+        $retailPrice = round((float) $validated['retail_price'], 2);
+        $discountPerItem = round(min($retailPrice > 0 ? $retailPrice : PHP_FLOAT_MAX, max(0, (float) ($validated['discount_per_item'] ?? 0))), 2);
 
         $shopProduct->update([
             'name' => trim($validated['name']),
             'product_code' => $productCode,
             'barcode' => $barcode,
-            'retail_price' => round((float) $validated['retail_price'], 2),
+            'retail_price' => $retailPrice,
+            'discount_per_item' => $discountPerItem,
             'low_stock_alert' => round((float) $validated['low_stock_alert'], 2),
             'notes' => $validated['notes'] ?? null,
         ]);

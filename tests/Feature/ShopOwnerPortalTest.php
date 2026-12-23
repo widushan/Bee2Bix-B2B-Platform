@@ -584,11 +584,21 @@ class ShopOwnerPortalTest extends TestCase
 
         $this->actingAs($shopUser);
 
-        // 1. Load POS products
+        // 1. Update discount_per_item on My Stock & load POS products
+        $this->patchJson("/shop/api/stock/{$sp->id}", [
+            'name' => 'Elephant House EGB 500ml',
+            'product_code' => 'EGB-500',
+            'barcode' => '4791066001648',
+            'retail_price' => 180,
+            'discount_per_item' => 5,
+            'low_stock_alert' => 5,
+        ])->assertOk();
+
         $this->getJson('/shop/api/pos/products')
             ->assertOk()
             ->assertJsonPath('products.0.product_code', 'EGB-500')
-            ->assertJsonPath('products.0.retail_price', 180);
+            ->assertJsonPath('products.0.retail_price', 180)
+            ->assertJsonPath('products.0.discount_per_item', 5);
 
         // 2. Create POS Sale (10 units @ edited price LKR 185, bill discount LKR 50 -> Total LKR 1,800, Cost 1,500, Profit 300)
         $saleRes = $this->postJson('/shop/api/pos/sales', [

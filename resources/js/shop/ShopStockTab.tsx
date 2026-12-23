@@ -65,6 +65,7 @@ export function ShopStockTab({
     const [editProductCode, setEditProductCode] = useState('');
     const [editBarcode, setEditBarcode] = useState('');
     const [editRetailPrice, setEditRetailPrice] = useState('0');
+    const [editDiscountPerItem, setEditDiscountPerItem] = useState('0');
     const [editLowAlert, setEditLowAlert] = useState('5');
     const [editNotes, setEditNotes] = useState('');
     const [savingEdit, setSavingEdit] = useState(false);
@@ -110,6 +111,7 @@ export function ShopStockTab({
         setEditProductCode(product.product_code || '');
         setEditBarcode(product.barcode || '');
         setEditRetailPrice(String(product.retail_price || 0));
+        setEditDiscountPerItem(String(product.discount_per_item || 0));
         setEditLowAlert(String(product.low_stock_alert ?? 5));
         setEditNotes(product.notes || '');
     };
@@ -166,6 +168,7 @@ export function ShopStockTab({
                 product_code: editProductCode.trim() || null,
                 barcode: editBarcode.trim() || null,
                 retail_price: Number(editRetailPrice || 0),
+                discount_per_item: Number(editDiscountPerItem || 0),
                 low_stock_alert: Number(editLowAlert || 0),
                 notes: editNotes.trim() || null,
             });
@@ -509,6 +512,11 @@ export function ShopStockTab({
                                                         </button>
                                                     )}
                                                 </div>
+                                                {product.discount_per_item > 0 && (
+                                                    <div className="text-[11px] font-semibold text-amber-700">
+                                                        Discount: -{formatLkr(product.discount_per_item)} / item
+                                                    </div>
+                                                )}
                                                 {product.profit_per_unit !== null && (
                                                     <div
                                                         className={`text-[11px] font-bold ${
@@ -962,10 +970,10 @@ export function ShopStockTab({
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold text-navy/75">
-                                        Retail Selling Price (LKR)
+                                        Retail Price (LKR)
                                     </label>
                                     <input
                                         type="number"
@@ -979,7 +987,21 @@ export function ShopStockTab({
                                 </div>
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold text-navy/75">
-                                        Low Stock Alert (Units)
+                                        Discount / Item (LKR)
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        value={editDiscountPerItem}
+                                        onChange={(e) => setEditDiscountPerItem(e.target.value)}
+                                        placeholder="0.00"
+                                        className="w-full rounded-xl border border-honey/70 bg-amber-50/40 px-3 py-2 text-sm font-bold text-navy outline-none focus:border-navy"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold text-navy/75">
+                                        Low Stock Alert
                                     </label>
                                     <input
                                         type="number"

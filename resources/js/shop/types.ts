@@ -194,6 +194,7 @@ export interface ShopStockProduct {
     stock_quantity: number;
     last_buying_cost: number;
     retail_price: number;
+    discount_per_item: number;
     profit_per_unit: number | null;
     low_stock_alert: number;
     is_low_stock: boolean;
@@ -223,6 +224,7 @@ export interface PosProduct {
     image: string | null;
     stock_quantity: number;
     retail_price: number;
+    discount_per_item: number;
     last_buying_cost: number;
     low_stock_alert: number;
 }
