@@ -212,6 +212,131 @@ export interface ShopStockSummary {
     multi_distributor_count: number;
 }
 
+export interface PosProduct {
+    id: number;
+    name: string;
+    product_code: string | null;
+    barcode: string | null;
+    category_name: string;
+    brand_name: string | null;
+    size_with_dimension: string;
+    image: string | null;
+    stock_quantity: number;
+    retail_price: number;
+    last_buying_cost: number;
+    low_stock_alert: number;
+}
+
+export interface PosSaleItemRecord {
+    id: number;
+    shop_product_id: number | null;
+    product_code: string | null;
+    barcode: string | null;
+    product_name: string;
+    quantity: number;
+    unit_price: number;
+    unit_cost: number;
+    discount_amount: number;
+    line_total: number;
+    line_cost: number;
+    line_profit: number;
+}
+
+export interface PosSaleRecord {
+    id: number;
+    bill_number: string;
+    customer_name: string | null;
+    customer_phone: string | null;
+    payment_method: 'cash' | 'card' | 'bank_transfer' | 'credit';
+    subtotal: number;
+    discount_amount: number;
+    total_amount: number;
+    cost_total: number;
+    profit_total: number;
+    amount_tendered: number;
+    change_amount: number;
+    status: 'completed' | 'voided';
+    notes: string | null;
+    sold_at: string | null;
+    sold_at_human: string | null;
+    receipt_url: string;
+    barcode_svg?: string;
+    items: PosSaleItemRecord[];
+}
+
+export interface PosSalesSummary {
+    today_bills: number;
+    today_revenue: number;
+    today_profit: number;
+    total_bills: number;
+    total_revenue: number;
+    total_profit: number;
+}
+
+export interface ShopExpenseRecord {
+    id: number;
+    expense_ref: string;
+    category: string;
+    category_label: string;
+    title: string;
+    amount: number;
+    payment_method: 'cash' | 'bank_transfer' | 'card';
+    expense_date: string | null;
+    expense_date_human: string | null;
+    notes: string | null;
+}
+
+export interface ShopLedgerEntry {
+    date: string;
+    direction: 'in' | 'out';
+    category: string;
+    reference: string;
+    description: string;
+    payment_method: string;
+    amount: number;
+}
+
+export interface ShopAccountsData {
+    period: string;
+    period_label: string;
+    expense_categories: Record<string, string>;
+    pnl: {
+        bills_count: number;
+        pos_revenue: number;
+        cogs: number;
+        gross_profit: number;
+        gross_margin_pct: number;
+        total_expenses: number;
+        net_profit: number;
+    };
+    cashflow: {
+        cash_sales: number;
+        card_sales: number;
+        bank_sales: number;
+        credit_sales: number;
+        cash_expenses: number;
+        cash_distributor_payments: number;
+        net_cash_flow: number;
+    };
+    wholesale: {
+        orders_total: number;
+        payments_approved: number;
+        payments_pending: number;
+        outstanding_payable: number;
+    };
+    daily_summary: Array<{
+        date: string;
+        bills_count: number;
+        revenue: number;
+        cogs: number;
+        gross_profit: number;
+        expenses: number;
+        net_profit: number;
+    }>;
+    expenses: ShopExpenseRecord[];
+    ledger: ShopLedgerEntry[];
+}
+
 export interface CartItem {
     product: CatalogProduct;
     units: number;

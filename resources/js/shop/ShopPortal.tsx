@@ -23,6 +23,7 @@ import {
     Phone,
     Plus,
     Printer,
+    Receipt,
     RefreshCw,
     RotateCcw,
     Save,
@@ -33,6 +34,7 @@ import {
     Trash2,
     Truck,
     User,
+    Wallet,
     X,
 } from 'lucide-react';
 import {
@@ -42,6 +44,10 @@ import {
     CartItem,
     ConnectedDistributor,
     OverviewSummary,
+    PosProduct,
+    PosSaleRecord,
+    PosSalesSummary,
+    ShopAccountsData,
     ShopAuthUser,
     ShopOrder,
     ShopPaymentRecord,
@@ -52,9 +58,15 @@ import {
     formatQty,
 } from './types';
 import { ShopStockTab } from './ShopStockTab';
+import { ShopPosTab } from './ShopPosTab';
+import { ShopSalesTab } from './ShopSalesTab';
+import { ShopAccountsTab } from './ShopAccountsTab';
 
 type ShopTab =
     | 'dashboard'
+    | 'pos'
+    | 'sales'
+    | 'accounts'
     | 'distributors'
     | 'catalog'
     | 'stock'
@@ -215,6 +227,16 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
     const [stockSummary, setStockSummary] = useState<ShopStockSummary | null>(null);
     const [stockProducts, setStockProducts] = useState<ShopStockProduct[]>([]);
 
+    // POS, Sales & Accounts tabs
+    const [posLoading, setPosLoading] = useState(false);
+    const [posProducts, setPosProducts] = useState<PosProduct[]>([]);
+    const [salesLoading, setSalesLoading] = useState(false);
+    const [salesSummary, setSalesSummary] = useState<PosSalesSummary | null>(null);
+    const [salesList, setSalesList] = useState<PosSaleRecord[]>([]);
+    const [accountsLoading, setAccountsLoading] = useState(false);
+    const [accountsPeriod, setAccountsPeriod] = useState('month');
+    const [accountsData, setAccountsData] = useState<ShopAccountsData | null>(null);
+
     const showToast = useCallback((type: 'success' | 'error', text: string) => {
         setToast({ type, text });
     }, []);
@@ -347,6 +369,61 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         }
     }, [showToast]);
 
+    const loadPosProducts = useCallback(async () => {
+        setPosLoading(true);
+        try {
+            const { data } = await axios.get('/shop/api/pos/products');
+            if (data?.ok) {
+                setPosProducts(data.products || []);
+            }
+        } catch {
+            showToast('error', 'Unable to load products for POS.');
+        } finally {
+            setPosLoading(false);
+        }
+    }, [showToast]);
+
+    const loadPosSales = useCallback(
+        async (params: Record<string, string> = {}) => {
+            setSalesLoading(true);
+            try {
+                const { data } = await axios.get('/shop/api/pos/sales', { params });
+                if (data?.ok) {
+                    setSalesSummary(data.summary || null);
+                    setSalesList(data.sales || []);
+                }
+            } catch {
+                showToast('error', 'Unable to load POS sales.');
+            } finally {
+                setSalesLoading(false);
+            }
+        },
+        [showToast]
+    );
+
+    const loadAccounts = useCallback(
+        async (period = accountsPeriod, from?: string, to?: string) => {
+            setAccountsPeriod(period);
+            setAccountsLoading(true);
+            try {
+                const params: Record<string, string> = { period };
+                if (period === 'custom' && from && to) {
+                    params.from = from;
+                    params.to = to;
+                }
+                const { data } = await axios.get('/shop/api/accounts', { params });
+                if (data?.ok) {
+                    setAccountsData(data);
+                }
+            } catch {
+                showToast('error', 'Unable to load shop accounts.');
+            } finally {
+                setAccountsLoading(false);
+            }
+        },
+        [accountsPeriod, showToast]
+    );
+
     const loadProfile = useCallback(async () => {
         try {
             const { data } = await axios.get('/shop/api/profile');
@@ -382,6 +459,12 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
             loadCatalog(selectedDistributorId);
         } else if (activeTab === 'stock') {
             loadStock();
+        } else if (activeTab === 'pos') {
+            loadPosProducts();
+        } else if (activeTab === 'sales') {
+            loadPosSales();
+        } else if (activeTab === 'accounts') {
+            loadAccounts(accountsPeriod);
         } else if (activeTab === 'orders') {
             loadOrders(orderStatusFilter);
         } else if (activeTab === 'payments') {
@@ -392,7 +475,21 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         } else if (activeTab === 'profile') {
             loadProfile();
         }
-    }, [activeTab, selectedDistributorId, orderStatusFilter, loadCatalog, loadStock, loadOrders, loadPayments, loadReturns, loadProfile]);
+    }, [
+        activeTab,
+        selectedDistributorId,
+        orderStatusFilter,
+        accountsPeriod,
+        loadCatalog,
+        loadStock,
+        loadPosProducts,
+        loadPosSales,
+        loadAccounts,
+        loadOrders,
+        loadPayments,
+        loadReturns,
+        loadProfile,
+    ]);
 
     useEffect(() => {
         if (activeTab === 'returns' && retDistributorId) {
@@ -905,6 +1002,14 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
             items: [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }],
         },
         {
+            title: 'POS & Accounts',
+            items: [
+                { id: 'pos', label: 'POS Billing', icon: Receipt },
+                { id: 'sales', label: 'POS Sales', icon: Banknote },
+                { id: 'accounts', label: 'Accounts', icon: Wallet },
+            ],
+        },
+        {
             title: 'Distributors',
             items: [
                 {
@@ -1174,15 +1279,25 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                             Browse your connected distributors, place wholesale orders, track lorry deliveries, and upload bank slips.
                                         </p>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => setActiveTab('distributors')}
-                                        className="inline-flex items-center gap-2 rounded-xl bg-navy px-4 py-2.5 font-heading text-xs font-bold text-white shadow-sm hover:bg-navy-light"
-                                    >
-                                        <Building2 className="h-4 w-4 text-honey" />
-                                        <span>My Distributors</span>
-                                        <ArrowRight className="h-3.5 w-3.5 text-honey" />
-                                    </button>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setActiveTab('pos')}
+                                            className="inline-flex items-center gap-2 rounded-xl bg-honey px-4 py-2.5 font-heading text-xs font-extrabold text-navy-dark shadow-sm hover:bg-honey-light"
+                                        >
+                                            <Receipt className="h-4 w-4" />
+                                            <span>Open POS Billing</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setActiveTab('distributors')}
+                                            className="inline-flex items-center gap-2 rounded-xl bg-navy px-4 py-2.5 font-heading text-xs font-bold text-white shadow-sm hover:bg-navy-light"
+                                        >
+                                            <Building2 className="h-4 w-4 text-honey" />
+                                            <span>My Distributors</span>
+                                            <ArrowRight className="h-3.5 w-3.5 text-honey" />
+                                        </button>
+                                    </div>
                                 </div>
 
                                 {loadingOverview ? (
@@ -1944,6 +2059,46 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                     </div>
                                 )}
                             </>
+                        )}
+
+                        {/* ==================== POS BILLING TAB ==================== */}
+                        {activeTab === 'pos' && (
+                            <ShopPosTab
+                                loading={posLoading}
+                                products={posProducts}
+                                onRefreshProducts={loadPosProducts}
+                                onSaleCompleted={async () => {
+                                    await loadPosProducts();
+                                    await loadOverview();
+                                }}
+                                showToast={showToast}
+                            />
+                        )}
+
+                        {/* ==================== POS SALES TAB ==================== */}
+                        {activeTab === 'sales' && (
+                            <ShopSalesTab
+                                loading={salesLoading}
+                                summary={salesSummary}
+                                sales={salesList}
+                                onFetchSales={loadPosSales}
+                                onSaleVoided={async () => {
+                                    await loadPosSales();
+                                    await loadOverview();
+                                }}
+                                showToast={showToast}
+                            />
+                        )}
+
+                        {/* ==================== SHOP ACCOUNTS TAB ==================== */}
+                        {activeTab === 'accounts' && (
+                            <ShopAccountsTab
+                                loading={accountsLoading}
+                                data={accountsData}
+                                period={accountsPeriod}
+                                onChangePeriod={loadAccounts}
+                                showToast={showToast}
+                            />
                         )}
 
                         {/* ==================== MY STOCK TAB ==================== */}

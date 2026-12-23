@@ -531,4 +531,147 @@ class ShopOwnerPortalTest extends TestCase
         $this->assertSame('Med Way', $egbPayload['linked_distributors'][0]['distributor_name']);
         $this->assertEquals(145.0, (float) $egbPayload['linked_distributors'][0]['wholesale_price']);
     }
+
+    public function test_pos_billing_barcode_receipt_bill_lookup_void_and_shop_accounts_workflow(): void
+    {
+        [, $dist] = $this->createDistributor('dist@pos.lk', 'Go Cart');
+
+        $shopUser = User::create([
+            'name' => 'Jude Perera',
+            'email' => 'jude@pos.lk',
+            'password' => Hash::make('Shop@#2027'),
+            'role' => User::ROLE_SHOP_OWNER,
+            'phone' => '+94 77 123 4567',
+            'is_active' => true,
+        ]);
+
+        Shop::create([
+            'distributor_id' => $dist->id,
+            'user_id' => $shopUser->id,
+            'shop_name' => 'Jude Grocery Mart',
+            'owner_name' => 'Jude Perera',
+            'contact_no' => '+94 77 123 4567',
+            'location' => 'Colombo 05',
+            'email' => 'jude@pos.lk',
+            'credit_limit' => 200000,
+            'credit_balance' => 15000,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        // Seed shelf stock directly via ShopProduct + FIFO batch (24 units @ cost LKR 150, retail LKR 180)
+        $sp = ShopProduct::create([
+            'user_id' => $shopUser->id,
+            'product_code' => 'EGB-500',
+            'barcode' => '4791066001648',
+            'name' => 'Elephant House EGB 500ml',
+            'stock_quantity' => 24,
+            'retail_price' => 180,
+            'last_buying_cost' => 150,
+            'low_stock_alert' => 5,
+        ]);
+
+        ShopStockBatch::create([
+            'user_id' => $shopUser->id,
+            'shop_product_id' => $sp->id,
+            'distributor_id' => $dist->id,
+            'order_number' => 'ORD-POS-SEED',
+            'distributor_name' => 'Go Cart',
+            'received_quantity' => 24,
+            'remaining_quantity' => 24,
+            'unit_cost' => 150,
+            'received_date' => now()->toDateString(),
+        ]);
+
+        $this->actingAs($shopUser);
+
+        // 1. Load POS products
+        $this->getJson('/shop/api/pos/products')
+            ->assertOk()
+            ->assertJsonPath('products.0.product_code', 'EGB-500')
+            ->assertJsonPath('products.0.retail_price', 180);
+
+        // 2. Create POS Sale (10 units @ edited price LKR 185, bill discount LKR 50 -> Total LKR 1,800, Cost 1,500, Profit 300)
+        $saleRes = $this->postJson('/shop/api/pos/sales', [
+            'customer_name' => 'Nimal Customer',
+            'customer_phone' => '0771234567',
+            'payment_method' => 'cash',
+            'discount_amount' => 50,
+            'amount_tendered' => 2000,
+            'items' => [
+                [
+                    'shop_product_id' => $sp->id,
+                    'quantity' => 10,
+                    'unit_price' => 185,
+                    'discount_amount' => 0,
+                ],
+            ],
+        ])->assertCreated()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('sale.subtotal', 1850)
+            ->assertJsonPath('sale.discount_amount', 50)
+            ->assertJsonPath('sale.total_amount', 1800)
+            ->assertJsonPath('sale.cost_total', 1500)
+            ->assertJsonPath('sale.profit_total', 300)
+            ->assertJsonPath('sale.change_amount', 200);
+
+        $saleId = $saleRes->json('sale.id');
+        $billNo = $saleRes->json('sale.bill_number');
+        $this->assertStringContainsString('<svg', (string) $saleRes->json('sale.barcode_svg'));
+        $this->assertEquals(14.0, (float) $sp->fresh()->stock_quantity);
+
+        // 3. Printable receipt (80mm thermal & A4) renders bill number & Code-128 SVG barcode
+        $this->get(route('shop.pos.receipt', ['sale' => $saleId, 'layout' => 'thermal']))
+            ->assertOk()
+            ->assertSee($billNo)
+            ->assertSee('Jude Grocery Mart')
+            ->assertSee('<svg', false);
+
+        $this->get(route('shop.pos.receipt', ['sale' => $saleId, 'layout' => 'a4']))
+            ->assertOk()
+            ->assertSee($billNo);
+
+        // 4. Scan Bill Barcode Lookup finds the exact bill
+        $this->getJson('/shop/api/pos/sales/lookup?bill_number=' . urlencode($billNo))
+            ->assertOk()
+            ->assertJsonPath('sale.id', $saleId)
+            ->assertJsonPath('sale.total_amount', 1800);
+
+        $this->getJson('/shop/api/pos/sales')
+            ->assertOk()
+            ->assertJsonPath('summary.today_bills', 1)
+            ->assertJsonPath('summary.today_revenue', 1800)
+            ->assertJsonPath('summary.today_profit', 300);
+
+        // 5. Shop Accounts: record operating expense (LKR 120) -> Net Profit = 300 - 120 = 180
+        $expRes = $this->postJson('/shop/api/accounts/expenses', [
+            'category' => 'utilities',
+            'title' => 'Shop Electricity Share',
+            'amount' => 120,
+            'payment_method' => 'cash',
+            'expense_date' => now()->toDateString(),
+        ])->assertCreated()->assertJsonPath('ok', true);
+
+        $this->getJson('/shop/api/accounts?period=today')
+            ->assertOk()
+            ->assertJsonPath('pnl.pos_revenue', 1800)
+            ->assertJsonPath('pnl.cogs', 1500)
+            ->assertJsonPath('pnl.gross_profit', 300)
+            ->assertJsonPath('pnl.total_expenses', 120)
+            ->assertJsonPath('pnl.net_profit', 180)
+            ->assertJsonPath('cashflow.net_cash_flow', 1680)
+            ->assertJsonPath('wholesale.outstanding_payable', 15000);
+
+        $this->get('/shop/accounts/export?period=today')->assertOk();
+
+        $this->deleteJson('/shop/api/accounts/expenses/' . $expRes->json('expense.id'))
+            ->assertOk();
+
+        // 6. Void / Refund bill with restock restores shelf stock (14 -> 24)
+        $this->postJson("/shop/api/pos/sales/{$saleId}/void", [
+            'restock' => true,
+            'reason' => 'Customer exchanged items',
+        ])->assertOk()->assertJsonPath('sale.status', 'voided');
+
+        $this->assertEquals(24.0, (float) $sp->fresh()->stock_quantity);
+    }
 }

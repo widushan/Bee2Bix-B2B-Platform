@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DistributorExportController;
 use App\Http\Controllers\ShopPortalController;
+use App\Http\Controllers\ShopPosController;
 use App\Http\Controllers\WebAuthController;
 use Illuminate\Support\Facades\Route;
 
@@ -13,6 +14,8 @@ Route::middleware('auth')->group(function (): void {
     // Shop Owner Portal & API
     Route::get('/shop', [WebAuthController::class, 'shopDashboard'])->name('shop.dashboard');
     Route::get('/shop/orders/{order}/invoice', [ShopPortalController::class, 'invoice'])->name('shop.orders.invoice');
+    Route::get('/shop/pos/sales/{sale}/receipt', [ShopPosController::class, 'receipt'])->name('shop.pos.receipt');
+    Route::get('/shop/accounts/export', [ShopPosController::class, 'exportAccountsCsv'])->name('shop.accounts.export');
 
     Route::prefix('/shop/api')->group(function (): void {
         Route::get('/overview', [ShopPortalController::class, 'overview'])->name('shop.api.overview');
@@ -28,6 +31,14 @@ Route::middleware('auth')->group(function (): void {
         Route::patch('/stock/{shopProduct}', [ShopPortalController::class, 'updateStockProduct'])->name('shop.api.stock.update');
         Route::post('/stock/{shopProduct}/movement', [ShopPortalController::class, 'recordStockMovement'])->name('shop.api.stock.movement');
         Route::post('/stock/merge', [ShopPortalController::class, 'mergeStockProducts'])->name('shop.api.stock.merge');
+        Route::get('/pos/products', [ShopPosController::class, 'products'])->name('shop.api.pos.products');
+        Route::get('/pos/sales', [ShopPosController::class, 'sales'])->name('shop.api.pos.sales.index');
+        Route::post('/pos/sales', [ShopPosController::class, 'storeSale'])->name('shop.api.pos.sales.store');
+        Route::get('/pos/sales/lookup', [ShopPosController::class, 'lookupBill'])->name('shop.api.pos.sales.lookup');
+        Route::post('/pos/sales/{sale}/void', [ShopPosController::class, 'voidSale'])->name('shop.api.pos.sales.void');
+        Route::get('/accounts', [ShopPosController::class, 'accounts'])->name('shop.api.accounts.index');
+        Route::post('/accounts/expenses', [ShopPosController::class, 'storeExpense'])->name('shop.api.accounts.expenses.store');
+        Route::delete('/accounts/expenses/{expense}', [ShopPosController::class, 'deleteExpense'])->name('shop.api.accounts.expenses.destroy');
         Route::get('/profile', [ShopPortalController::class, 'profile'])->name('shop.api.profile.show');
         Route::post('/profile', [ShopPortalController::class, 'updateProfile'])->name('shop.api.profile.update');
         Route::post('/profile/password', [ShopPortalController::class, 'updatePassword'])->name('shop.api.profile.password');
