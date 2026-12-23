@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminApiDocsController;
 use App\Http\Controllers\DistributorExportController;
 use App\Http\Controllers\ShopPortalController;
 use App\Http\Controllers\ShopPosController;
@@ -11,6 +12,10 @@ Route::post('/login', [WebAuthController::class, 'login'])->name('login.attempt'
 Route::post('/logout', [WebAuthController::class, 'logout'])->middleware('auth')->name('logout');
 
 Route::middleware('auth')->group(function (): void {
+    // Super Admin Developer API Documentation
+    Route::get('/admin/developer/api-documentation', [AdminApiDocsController::class, 'show'])
+        ->name('admin.developer.api-docs');
+
     // Shop Owner Portal & API
     Route::get('/shop', [WebAuthController::class, 'shopDashboard'])->name('shop.dashboard');
     Route::get('/shop/orders/{order}/invoice', [ShopPortalController::class, 'invoice'])->name('shop.orders.invoice');

@@ -10,6 +10,16 @@ use Illuminate\Support\Facades\Hash;
 
 class AuthController extends Controller
 {
+    public function health(): JsonResponse
+    {
+        return response()->json([
+            'ok' => true,
+            'service' => 'Bee2Bix Core REST API',
+            'version' => '1.0.0',
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
     public function login(Request $request): JsonResponse
     {
         $credentials = $request->validate([
@@ -34,34 +44,25 @@ class AuthController extends Controller
             ], 403);
         }
 
-        $token = $user->createToken($credentials['device_name'] ?? 'bee2bix-web')->plainTextToken;
+        $token = $user->createToken($credentials['device_name'] ?? 'bee2bix-mobile')->plainTextToken;
 
         return response()->json([
             'ok' => true,
+            'message' => 'Authenticated successfully.',
             'token' => $token,
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'role' => $user->role,
-                'phone' => $user->phone,
-            ],
+            'token_type' => 'Bearer',
+            'user' => $this->formatUser($user),
         ]);
     }
 
     public function me(Request $request): JsonResponse
     {
+        /** @var User $user */
         $user = $request->user();
 
         return response()->json([
             'ok' => true,
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'role' => $user->role,
-                'phone' => $user->phone,
-            ],
+            'user' => $this->formatUser($user),
         ]);
     }
 
@@ -71,7 +72,64 @@ class AuthController extends Controller
 
         return response()->json([
             'ok' => true,
-            'message' => 'Logged out successfully.',
+            'message' => 'Logged out from current device successfully.',
         ]);
+    }
+
+    public function logoutAll(Request $request): JsonResponse
+    {
+        $revoked = $request->user()->tokens()->delete();
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Revoked all active device sessions.',
+            'revoked_tokens' => $revoked,
+        ]);
+    }
+
+    public function changePassword(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'current_password' => ['required', 'string'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        if (! Hash::check($validated['current_password'], $user->password)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Current password is incorrect.',
+            ], 422);
+        }
+
+        $user->update([
+            'password' => Hash::make($validated['password']),
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Password updated successfully.',
+        ]);
+    }
+
+    private function formatUser(User $user): array
+    {
+        $distributor = $user->isDistributor()
+            ? $user->distributor
+            : ($user->isSalesRep() ? $user->salesRep?->distributor : null);
+
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'role' => $user->role,
+            'phone' => $user->phone,
+            'is_active' => (bool) $user->is_active,
+            'distributor_id' => $distributor?->id,
+            'distributor_name' => $distributor?->business_name,
+            'sales_rep_id' => $user->isSalesRep() ? $user->salesRep?->id : null,
+        ];
     }
 }
