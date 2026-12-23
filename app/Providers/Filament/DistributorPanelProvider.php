@@ -3,6 +3,7 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Distributor\Pages\DistributorProfile;
+use App\Filament\Distributor\Widgets\DistributorPerformanceOverview;
 use App\Filament\Distributor\Widgets\DistributorStatsOverview;
 use App\Filament\Distributor\Widgets\RecentDistributorOrders;
 use App\Http\Middleware\FilamentAuthenticate;
@@ -75,6 +76,7 @@ class DistributorPanelProvider extends PanelProvider
             ->discoverWidgets(in: app_path('Filament/Distributor/Widgets'), for: 'App\\Filament\\Distributor\\Widgets')
             ->widgets([
                 DistributorStatsOverview::class,
+                DistributorPerformanceOverview::class,
                 RecentDistributorOrders::class,
             ])
             ->middleware([

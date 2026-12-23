@@ -4,6 +4,7 @@ namespace App\Providers\Filament;
 
 use App\Filament\Pages\AdminProfile;
 use App\Filament\Widgets\LatestOnboardingSubmissions;
+use App\Filament\Widgets\SuperAdminPlatformOverview;
 use App\Filament\Widgets\SuperAdminStatsOverview;
 use App\Http\Middleware\FilamentAuthenticate;
 use Filament\Enums\ThemeMode;
@@ -53,10 +54,22 @@ class AdminPanelProvider extends PanelProvider
             ->navigationGroups([
                 NavigationGroup::make()
                     ->label('Onboarding')
-                    ->collapsible(false),
+                    ->collapsible(true),
                 NavigationGroup::make()
                     ->label('Distributor Management')
-                    ->collapsible(false),
+                    ->collapsible(true),
+                NavigationGroup::make()
+                    ->label('Shop Management')
+                    ->collapsible(true),
+                NavigationGroup::make()
+                    ->label('Inventory & Supply')
+                    ->collapsible(true),
+                NavigationGroup::make()
+                    ->label('Orders & Payments')
+                    ->collapsible(true),
+                NavigationGroup::make()
+                    ->label('Analytics')
+                    ->collapsible(true),
             ])
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
@@ -70,6 +83,7 @@ class AdminPanelProvider extends PanelProvider
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\\Filament\\Widgets')
             ->widgets([
                 SuperAdminStatsOverview::class,
+                SuperAdminPlatformOverview::class,
                 LatestOnboardingSubmissions::class,
             ])
             ->middleware([

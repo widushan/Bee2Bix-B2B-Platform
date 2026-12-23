@@ -97,6 +97,13 @@ class DistributorPortalTest extends TestCase
         }
 
         $this->actingAs($user)
+            ->get('/distributor')
+            ->assertOk()
+            ->assertSee('Last 7 Days Sales &amp; Collections', false)
+            ->assertSee('Low Stock Restock Watchlist')
+            ->assertSee('Top-Selling Products (30 Days)');
+
+        $this->actingAs($user)
             ->get('/distributor/profile')
             ->assertOk()
             ->assertSee($distributor->business_name)
@@ -640,7 +647,9 @@ class DistributorPortalTest extends TestCase
             ->assertDontSee('Purchase Orders')
             ->assertDontSee('Direct GRN')
             ->assertDontSee('Sales Reps')
-            ->assertDontSee('Analytics');
+            ->assertDontSee('Analytics')
+            ->assertDontSee('Last 7 Days Sales &amp; Collections', false)
+            ->assertDontSee('Low Stock Restock Watchlist');
 
         $this->get('/distributor/stock')
             ->assertOk()

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\Filament\Pages\DistributorAnalytics;
 use App\Filament\Resources\DistributorResource\Pages;
 use App\Models\Distributor;
 use App\Support\Bee2BixConstants;
@@ -385,6 +386,12 @@ class DistributorResource extends Resource
             ])
             ->filters([])
             ->recordActions([
+                Action::make('analytics')
+                    ->label('Analytics')
+                    ->icon('heroicon-o-chart-bar')
+                    ->color('info')
+                    ->url(fn (Distributor $record): string => DistributorAnalytics::getUrl(['distributor_id' => $record->id])),
+
                 ViewAction::make()
                     ->color('gray'),
 

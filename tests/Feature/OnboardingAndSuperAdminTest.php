@@ -3,7 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\Distributor;
+use App\Models\Grn;
 use App\Models\OnboardingSubmission;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\Shop;
+use App\Models\ShopPayment;
+use App\Models\ShopSale;
+use App\Models\Supplier;
 use App\Models\User;
 use App\Services\OnboardingApprovalService;
 use Database\Seeders\UserSeeder;
@@ -88,7 +95,9 @@ class OnboardingAndSuperAdminTest extends TestCase
             ->assertSee('Onboarding')
             ->assertSee('Submissions')
             ->assertSee('Distributor Management')
-            ->assertSee('Distributors');
+            ->assertSee('Distributors')
+            ->assertSee('Last 7 Days Platform Activity')
+            ->assertSee('Top Distributors');
 
         $this->actingAs($admin)
             ->get('/admin/onboarding/submissions')
@@ -118,6 +127,141 @@ class OnboardingAndSuperAdminTest extends TestCase
             ->assertSee('Super Admin')
             ->assertSee('Account Details')
             ->assertSee('Change Password');
+    }
+
+    public function test_super_admin_can_view_shops_grns_stocks_orders_payments_and_analytics_pages(): void
+    {
+        $this->seed(UserSeeder::class);
+        $admin = User::where('email', 'bee2bix2027@gmail.com')->firstOrFail();
+
+        $distUser = User::create([
+            'name' => 'Go Cart Owner',
+            'email' => 'gocart@adminview.lk',
+            'password' => Hash::make('Dist@#2027'),
+            'role' => User::ROLE_DISTRIBUTOR,
+            'is_active' => true,
+        ]);
+
+        $distributor = Distributor::create([
+            'user_id' => $distUser->id,
+            'business_name' => 'Go Cart Wholesale',
+            'owner_name' => 'Go Cart Owner',
+            'personal_contact' => '+94 77 100 0000',
+            'personal_email' => 'gocart@adminview.lk',
+            'industry_type' => 'FMCG & Grocery Wholesale',
+            'location_address' => 'Colombo 11',
+            'business_contact' => '+94 11 200 0000',
+            'business_email' => 'gocart@adminview.lk',
+            'subscription_plan' => 'Growth',
+            'subscription_status' => Distributor::SUBSCRIPTION_ACTIVE,
+            'status' => Distributor::STATUS_ACTIVE,
+        ]);
+
+        $shopUser = User::create([
+            'name' => 'Jude Perera',
+            'email' => 'jude@adminview.lk',
+            'password' => Hash::make('Shop@#2027'),
+            'role' => User::ROLE_SHOP_OWNER,
+            'is_active' => true,
+        ]);
+
+        $shop = Shop::create([
+            'distributor_id' => $distributor->id,
+            'user_id' => $shopUser->id,
+            'shop_name' => 'Jude Grocery Mart',
+            'owner_name' => 'Jude Perera',
+            'contact_no' => '+94 77 999 8888',
+            'location' => 'Maharagama',
+            'email' => 'jude@adminview.lk',
+            'credit_limit' => 100000,
+            'credit_balance' => 12000,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        $supplier = Supplier::create([
+            'distributor_id' => $distributor->id,
+            'name' => 'Ceylon Beverage Supply',
+            'phone' => '+94 11 333 4444',
+        ]);
+
+        $product = Product::create([
+            'distributor_id' => $distributor->id,
+            'product_code' => 'EGB-500',
+            'name' => 'Elephant House EGB 500ml',
+            'wholesale_price' => 150,
+            'stock_quantity' => 80,
+        ]);
+
+        $grn = Grn::create([
+            'distributor_id' => $distributor->id,
+            'supplier_id' => $supplier->id,
+            'grn_invoice_no' => 'GRN-ADM-001',
+            'type' => Grn::TYPE_DIRECT,
+            'received_date' => now()->toDateString(),
+            'total_amount' => 12000,
+        ]);
+
+        $order = Order::create([
+            'distributor_id' => $distributor->id,
+            'shop_id' => $shop->id,
+            'payment_method' => Order::PAYMENT_CREDIT,
+            'subtotal' => 15000,
+            'discount_total' => 0,
+            'total_amount' => 15000,
+            'status' => Order::STATUS_DELIVERED,
+        ]);
+
+        ShopPayment::create([
+            'distributor_id' => $distributor->id,
+            'shop_id' => $shop->id,
+            'order_id' => $order->id,
+            'amount' => 3000,
+            'payment_method' => 'cash',
+            'status' => ShopPayment::STATUS_APPROVED,
+        ]);
+
+        ShopSale::create([
+            'user_id' => $shopUser->id,
+            'bill_number' => 'POS-ADM-0001',
+            'payment_method' => ShopSale::METHOD_CASH,
+            'subtotal' => 2400,
+            'discount_amount' => 0,
+            'total_amount' => 2400,
+            'cost_total' => 1800,
+            'profit_total' => 600,
+            'status' => ShopSale::STATUS_COMPLETED,
+            'sold_at' => now(),
+        ]);
+
+        $this->actingAs($admin)->get('/admin/shops')->assertOk()->assertSee('All Distributors')->assertSee('Jude Grocery Mart')->assertSee('Go Cart Wholesale');
+        $this->actingAs($admin)->get("/admin/shops/{$shop->id}")->assertOk()->assertSee('Jude Grocery Mart');
+
+        $this->actingAs($admin)->get('/admin/grns')->assertOk()->assertSee('All Distributors')->assertSee('GRN-ADM-001')->assertSee('Ceylon Beverage Supply');
+        $this->actingAs($admin)->get("/admin/grns/{$grn->id}")->assertOk()->assertSee('GRN-ADM-001');
+
+        $this->actingAs($admin)->get('/admin/product-stocks')->assertOk()->assertSee('All Distributors')->assertSee('Elephant House EGB 500ml');
+        $this->actingAs($admin)->get("/admin/product-stocks/{$product->id}")->assertOk()->assertSee('Elephant House EGB 500ml');
+
+        $this->actingAs($admin)->get('/admin/orders')->assertOk()->assertSee('All Distributors')->assertSee($order->order_number)->assertSee('Jude Grocery Mart');
+        $this->actingAs($admin)->get("/admin/orders/{$order->id}")->assertOk()->assertSee($order->order_number);
+
+        $this->actingAs($admin)->get('/admin/shop-payments')->assertOk()->assertSee('All Distributors')->assertSee('Jude Grocery Mart');
+
+        $this->actingAs($admin)
+            ->get("/admin/distributor-analytics?distributor_id={$distributor->id}")
+            ->assertOk()
+            ->assertSee('Go Cart Wholesale')
+            ->assertSee('Distributor Profit &amp; Loss Statement', false)
+            ->assertSee('15,000.00')
+            ->assertSee('12,000.00');
+
+        $this->actingAs($admin)
+            ->get("/admin/shop-analytics?shop_user_id={$shopUser->id}")
+            ->assertOk()
+            ->assertSee('Jude Grocery Mart')
+            ->assertSee('Shop Profit &amp; Loss Statement', false)
+            ->assertSee('2,400.00')
+            ->assertSee('600.00');
     }
 
     public function test_approving_submission_creates_distributor_and_sanctum_login_works(): void
