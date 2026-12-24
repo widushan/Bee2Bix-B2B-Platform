@@ -89,6 +89,12 @@ class CloudinaryFilesystemAdapter implements FilesystemAdapter
 
         if (! $response->successful()) {
             $err = (string) ($response->json('error.message') ?? $response->body());
+            \Illuminate\Support\Facades\Log::error('Cloudinary upload failed', [
+                'path' => $path,
+                'public_id' => $publicId,
+                'status' => $response->status(),
+                'error' => $err,
+            ]);
             throw UnableToWriteFile::atLocation($path, "Cloudinary upload failed: {$err}");
         }
     }

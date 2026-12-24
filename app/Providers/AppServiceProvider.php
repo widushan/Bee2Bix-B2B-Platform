@@ -32,10 +32,10 @@ class AppServiceProvider extends ServiceProvider
 
         Storage::extend('cloudinary', function ($app, array $config): LaravelFilesystemAdapter {
             $adapter = new CloudinaryFilesystemAdapter(
-                cloudName: (string) ($config['cloud_name'] ?? ''),
-                apiKey: (string) ($config['api_key'] ?? ''),
-                apiSecret: (string) ($config['api_secret'] ?? ''),
-                folder: (string) ($config['folder'] ?? 'bee2bix'),
+                cloudName: trim((string) ($config['cloud_name'] ?? '')),
+                apiKey: trim((string) ($config['api_key'] ?? '')),
+                apiSecret: trim((string) ($config['api_secret'] ?? '')),
+                folder: trim((string) ($config['folder'] ?? 'bee2bix')),
             );
 
             return new LaravelFilesystemAdapter(

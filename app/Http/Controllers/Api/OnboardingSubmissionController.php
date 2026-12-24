@@ -63,13 +63,23 @@ class OnboardingSubmissionController extends Controller
 
         if ($request->hasFile('businessLogo') && $request->file('businessLogo')->isValid()) {
             $file = $request->file('businessLogo');
-            $logoPath = $file->store('onboarding-logos', \App\Support\MediaStorage::disk());
-            $logoSummary = [
-                'name' => $file->getClientOriginalName(),
-                'size' => $file->getSize(),
-                'type' => $file->getMimeType(),
-                'url' => \App\Support\MediaStorage::url($logoPath),
-            ];
+            $storedPath = $file->store('onboarding-logos', \App\Support\MediaStorage::disk());
+
+            if (is_string($storedPath) && $storedPath !== '') {
+                $logoPath = $storedPath;
+                $logoSummary = [
+                    'name' => $file->getClientOriginalName(),
+                    'size' => $file->getSize(),
+                    'type' => $file->getMimeType(),
+                    'url' => \App\Support\MediaStorage::url($logoPath),
+                ];
+            } else {
+                \Illuminate\Support\Facades\Log::error('Onboarding logo upload failed', [
+                    'disk' => \App\Support\MediaStorage::disk(),
+                    'filename' => $file->getClientOriginalName(),
+                    'mime' => $file->getMimeType(),
+                ]);
+            }
         }
 
         $submission = OnboardingSubmission::create([
