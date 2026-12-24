@@ -14,7 +14,9 @@
         .bee-an-periods { display: flex; flex-wrap: wrap; gap: 0.4rem; }
         .bee-an-pill { padding: 0.48rem 0.85rem; border-radius: 0.6rem; font-family: 'Saira', sans-serif; font-size: 0.75rem; font-weight: 700; border: 1px solid #cbd5e1; background: #f8fafc; color: #142B3B; cursor: pointer; }
         .bee-an-pill.active { background: #142B3B; color: #F5B942; border-color: #142B3B; }
-        .bee-an-print { margin-left: auto; background: #F5B942; color: #0D1E2A; border: none; padding: 0.52rem 1rem; border-radius: 0.6rem; font-family: 'Saira', sans-serif; font-size: 0.8rem; font-weight: 800; cursor: pointer; }
+        .bee-an-print { background: #F5B942; color: #0D1E2A; border: none; padding: 0.52rem 0.95rem; border-radius: 0.6rem; font-family: 'Saira', sans-serif; font-size: 0.78rem; font-weight: 800; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 0.35rem; }
+        .bee-an-print-navy { background: #142B3B; color: #ffffff; }
+        .bee-an-actions { margin-left: auto; display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
         .bee-an-banner { background: linear-gradient(135deg, #142B3B, #1E3F56); color: #fff; border-radius: 0.95rem; padding: 1.15rem 1.4rem; margin-bottom: 1.25rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 4px solid #F5B942; }
         .bee-an-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 0.9rem; margin-bottom: 1.25rem; }
         .bee-an-card { background: #fff; border: 1px solid #dce5ea; border-radius: 0.875rem; padding: 1rem 1.15rem; }
@@ -64,9 +66,23 @@
             </div>
         @endif
 
-        <button type="button" onclick="window.print()" class="bee-an-print">
-            Print / Save PDF
-        </button>
+        @php
+            $pdfParams = array_filter([
+                'shop_user_id' => $shopUserId,
+                'period' => $period,
+                'from' => $period === 'custom' ? $dateFrom : null,
+                'to' => $period === 'custom' ? $dateTo : null,
+            ], fn ($v) => $v !== null && $v !== '');
+        @endphp
+
+        <div class="bee-an-actions">
+            <a href="{{ route('admin.analytics.shop-pdf', array_merge($pdfParams, ['mode' => 'stream'])) }}" target="_blank" rel="noopener" class="bee-an-print">
+                Print / View PDF
+            </a>
+            <a href="{{ route('admin.analytics.shop-pdf', array_merge($pdfParams, ['mode' => 'download'])) }}" class="bee-an-print bee-an-print-navy">
+                Download PDF
+            </a>
+        </div>
     </div>
 
     {{-- Scope Banner --}}

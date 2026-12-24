@@ -75,29 +75,38 @@ class ShopAnalytics extends Page
         return $options;
     }
 
+    public function getAnalyticsData(): array
+    {
+        return self::buildAnalyticsData($this->shopUserId, $this->period, $this->dateFrom, $this->dateTo);
+    }
+
     /**
      * @return array{0: ?Carbon, 1: ?Carbon, 2: string}
      */
-    private function resolveRange(): array
+    public static function resolveRangeFor(string $period, ?string $dateFrom = null, ?string $dateTo = null): array
     {
-        return match ($this->period) {
+        return match ($period) {
             'daily' => [now()->startOfDay(), now()->endOfDay(), 'Today (' . now()->format('M d, Y') . ')'],
             'weekly' => [now()->startOfWeek(), now()->endOfDay(), 'This Week (' . now()->startOfWeek()->format('M d') . ' – ' . now()->format('M d, Y') . ')'],
             'monthly' => [now()->startOfMonth(), now()->endOfDay(), now()->format('F Y')],
             'annually' => [now()->startOfYear(), now()->endOfDay(), 'Year ' . now()->format('Y')],
             'custom' => [
-                $this->dateFrom ? Carbon::parse($this->dateFrom)->startOfDay() : now()->startOfMonth()->startOfDay(),
-                $this->dateTo ? Carbon::parse($this->dateTo)->endOfDay() : now()->endOfDay(),
-                ($this->dateFrom ? Carbon::parse($this->dateFrom)->format('M d, Y') : '') . ' – ' . ($this->dateTo ? Carbon::parse($this->dateTo)->format('M d, Y') : ''),
+                $dateFrom ? Carbon::parse($dateFrom)->startOfDay() : now()->startOfMonth()->startOfDay(),
+                $dateTo ? Carbon::parse($dateTo)->endOfDay() : now()->endOfDay(),
+                ($dateFrom ? Carbon::parse($dateFrom)->format('M d, Y') : '') . ' – ' . ($dateTo ? Carbon::parse($dateTo)->format('M d, Y') : ''),
             ],
             default => [null, null, 'All Time'],
         };
     }
 
-    public function getAnalyticsData(): array
-    {
-        [$from, $to, $periodLabel] = $this->resolveRange();
-        $userId = $this->shopUserId !== 'all' ? (int) $this->shopUserId : null;
+    public static function buildAnalyticsData(
+        string $shopUserId = 'all',
+        string $period = 'all',
+        ?string $dateFrom = null,
+        ?string $dateTo = null,
+    ): array {
+        [$from, $to, $periodLabel] = self::resolveRangeFor($period, $dateFrom, $dateTo);
+        $userId = $shopUserId !== 'all' && is_numeric($shopUserId) ? (int) $shopUserId : null;
         $selectedOwner = $userId ? User::with('shops.distributor')->find($userId) : null;
 
         // Resolve linked Shop rows

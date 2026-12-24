@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminAnalyticsPdfController;
 use App\Http\Controllers\AdminApiDocsController;
 use App\Http\Controllers\DistributorExportController;
 use App\Http\Controllers\ShopPortalController;
@@ -12,9 +13,13 @@ Route::post('/login', [WebAuthController::class, 'login'])->name('login.attempt'
 Route::post('/logout', [WebAuthController::class, 'logout'])->middleware('auth')->name('logout');
 
 Route::middleware('auth')->group(function (): void {
-    // Super Admin Developer API Documentation
+    // Super Admin Developer API Documentation & Analytics PDF Exports
     Route::get('/admin/developer/api-documentation', [AdminApiDocsController::class, 'show'])
         ->name('admin.developer.api-docs');
+    Route::get('/admin/analytics/distributor-pdf', [AdminAnalyticsPdfController::class, 'distributorPdf'])
+        ->name('admin.analytics.distributor-pdf');
+    Route::get('/admin/analytics/shop-pdf', [AdminAnalyticsPdfController::class, 'shopPdf'])
+        ->name('admin.analytics.shop-pdf');
 
     // Shop Owner Portal & API
     Route::get('/shop', [WebAuthController::class, 'shopDashboard'])->name('shop.dashboard');

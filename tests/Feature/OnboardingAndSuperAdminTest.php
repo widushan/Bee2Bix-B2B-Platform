@@ -262,6 +262,21 @@ class OnboardingAndSuperAdminTest extends TestCase
             ->assertSee('Shop Profit &amp; Loss Statement', false)
             ->assertSee('2,400.00')
             ->assertSee('600.00');
+
+        // Super Admin Analytics PDF exports render real PDF documents (not blank browser print)
+        $this->actingAs($admin)
+            ->get("/admin/analytics/distributor-pdf?distributor_id={$distributor->id}&period=all&mode=download")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+
+        $this->actingAs($admin)
+            ->get("/admin/analytics/shop-pdf?shop_user_id={$shopUser->id}&period=all&mode=stream")
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+
+        // Non-super-admin blocked from Admin Analytics PDFs
+        $this->actingAs($shopUser)->get('/admin/analytics/distributor-pdf')->assertForbidden();
+        $this->actingAs($shopUser)->get('/admin/analytics/shop-pdf')->assertForbidden();
     }
 
     public function test_approving_submission_creates_distributor_and_sanctum_login_works(): void
