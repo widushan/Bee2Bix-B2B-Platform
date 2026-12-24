@@ -804,5 +804,20 @@ class ShopOwnerPortalTest extends TestCase
         ])->assertOk();
 
         $this->assertSame('20 Card', $panadol->fresh()->formatStockBreakdown());
+
+        // 4. Verify packaged net-weight/volume items NEVER get misclassified as kg/ml/g units
+        $rice5kg = new ShopProduct(['size_with_dimension' => '5 kg', 'stock_quantity' => 33]);
+        $egb500ml = new ShopProduct(['size_with_dimension' => '500 ml', 'stock_quantity' => 23]);
+        $biscuit400g = new ShopProduct(['size_with_dimension' => '400 g', 'stock_quantity' => 109]);
+        $dhalBulk1kg = new ShopProduct(['size_with_dimension' => '1 kg', 'stock_quantity' => 24.5]);
+
+        $this->assertSame('Unit', $rice5kg->resolvedBaseUnitLabel());
+        $this->assertSame('33 units', $rice5kg->formatStockBreakdown());
+        $this->assertSame('Unit', $egb500ml->resolvedBaseUnitLabel());
+        $this->assertSame('23 units', $egb500ml->formatStockBreakdown());
+        $this->assertSame('Unit', $biscuit400g->resolvedBaseUnitLabel());
+        $this->assertSame('109 units', $biscuit400g->formatStockBreakdown());
+        $this->assertSame('kg', $dhalBulk1kg->resolvedBaseUnitLabel());
+        $this->assertSame('24.5 kg', $dhalBulk1kg->formatStockBreakdown());
     }
 }

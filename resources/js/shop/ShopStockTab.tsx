@@ -536,7 +536,10 @@ export function ShopStockTab({
                                                 </div>
                                                 {product.discount_per_item > 0 && (
                                                     <div className="text-[11px] font-semibold text-amber-700">
-                                                        Discount: -{formatLkr(product.discount_per_item)} / {product.base_unit_label || 'item'}
+                                                        Discount: -{formatLkr(product.discount_per_item)} /{' '}
+                                                        {(product.base_unit_label || 'unit').toLowerCase() === 'unit'
+                                                            ? 'item'
+                                                            : product.base_unit_label}
                                                     </div>
                                                 )}
                                                 {product.allow_sub_unit_sale && product.sub_unit_name && (
@@ -581,7 +584,9 @@ export function ShopStockTab({
                                                           ? `Low (≤ ${formatQty(product.low_stock_alert)})`
                                                           : product.allow_sub_unit_sale
                                                             ? 'On Shelf'
-                                                            : `${product.base_unit_label || 'Units'} on Shelf`}
+                                                            : (product.base_unit_label || 'unit').toLowerCase() === 'unit'
+                                                              ? 'Units on Shelf'
+                                                              : `${product.base_unit_label} on Shelf`}
                                                 </div>
                                             </div>
                                         </div>

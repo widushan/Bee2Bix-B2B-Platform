@@ -42,9 +42,8 @@ function hasSubUnitOption(product: PosProduct): boolean {
 
 function isKgOrLitreProduct(product: PosProduct): 'kg' | 'l' | null {
     const base = (product.base_unit_label || '').trim().toLowerCase();
-    const dim = (product.size_with_dimension || '').trim().toLowerCase();
-    if (base === 'kg' || /\bkg\b/.test(dim)) return 'kg';
-    if (base === 'l' || /\bl\b/.test(dim)) return 'l';
+    if (base === 'kg') return 'kg';
+    if (base === 'l' || base === 'litre' || base === 'liter') return 'l';
     return null;
 }
 
@@ -458,7 +457,9 @@ export function ShopPosTab({
                                                 >
                                                     {subEnabled && product.stock_breakdown
                                                         ? product.stock_breakdown
-                                                        : `Qty: ${formatQty(product.stock_quantity)}`}
+                                                        : isKgOrLitreProduct(product)
+                                                          ? `${formatQty(product.stock_quantity)} ${baseLabel}`
+                                                          : `Qty: ${formatQty(product.stock_quantity)}`}
                                                 </span>
                                             </div>
 
@@ -485,7 +486,7 @@ export function ShopPosTab({
                                                 <div>
                                                     <div className="font-heading text-sm font-extrabold text-navy">
                                                         {formatLkr(priceDisplay)}
-                                                        {subEnabled && (
+                                                        {(subEnabled || isKgOrLitreProduct(product)) && (
                                                             <span className="text-[10px] font-normal text-navy/60">
                                                                 {' '}/ {baseLabel}
                                                             </span>
@@ -587,6 +588,9 @@ export function ShopPosTab({
                                 const weightType = !line.soldAsSubUnit
                                     ? isKgOrLitreProduct(line.product)
                                     : null;
+                                const isDefaultUnit =
+                                    !line.soldAsSubUnit &&
+                                    line.unitLabel.trim().toLowerCase() === 'unit';
                                 return (
                                     <div key={line.lineKey} className="py-3 space-y-2">
                                         <div className="flex items-start justify-between gap-2">
@@ -595,15 +599,17 @@ export function ShopPosTab({
                                                     <span className="font-heading text-xs font-extrabold text-navy truncate">
                                                         {line.product.name}
                                                     </span>
-                                                    <span
-                                                        className={`shrink-0 rounded px-1.5 py-0.5 font-heading text-[9.5px] font-extrabold uppercase ${
-                                                            line.soldAsSubUnit
-                                                                ? 'bg-honey text-navy-dark'
-                                                                : 'bg-navy/10 text-navy'
-                                                        }`}
-                                                    >
-                                                        {line.unitLabel}
-                                                    </span>
+                                                    {!isDefaultUnit && (
+                                                        <span
+                                                            className={`shrink-0 rounded px-1.5 py-0.5 font-heading text-[9.5px] font-extrabold uppercase ${
+                                                                line.soldAsSubUnit
+                                                                    ? 'bg-honey text-navy-dark'
+                                                                    : 'bg-navy/10 text-navy'
+                                                            }`}
+                                                        >
+                                                            {line.unitLabel}
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <div className="text-[10px] text-navy/55">
                                                     {line.product.product_code ? `${line.product.product_code} • ` : ''}
@@ -663,7 +669,7 @@ export function ShopPosTab({
                                             {/* Qty Stepper */}
                                             <div className="col-span-3">
                                                 <label className="mb-0.5 block text-[9.5px] font-bold uppercase text-navy/60">
-                                                    Qty ({line.unitLabel})
+                                                    {isDefaultUnit ? 'Qty' : `Qty (${line.unitLabel})`}
                                                 </label>
                                                 <div className="flex items-center overflow-hidden rounded-lg border border-navy/15 bg-[#FAFBFD]">
                                                     <button
@@ -727,7 +733,7 @@ export function ShopPosTab({
                                             {/* Editable Discount per Item */}
                                             <div className="col-span-3">
                                                 <label className="mb-0.5 block text-[9.5px] font-bold uppercase text-emerald-700">
-                                                    Disc / {line.unitLabel}
+                                                    {isDefaultUnit ? 'Disc / Item' : `Disc / ${line.unitLabel}`}
                                                 </label>
                                                 <input
                                                     type="number"

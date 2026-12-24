@@ -89,8 +89,10 @@ class ShopProduct extends Model
         }
 
         $sizeDim = trim((string) ($this->size_with_dimension ?? ''));
-        if ($sizeDim !== '' && preg_match('/\b(kg|g|l|ml|card|box|pack|bottle|tin|strip|piece)\b/i', $sizeDim, $m)) {
-            return $m[1];
+        // Only infer bulk/counting unit when size is literally 1 (e.g. "1 kg", "1 L", "1 card").
+        // Never infer unit from packaged net sizes like "5 kg", "500 ml", or "400 g".
+        if ($sizeDim !== '' && preg_match('/^(?:1(?:\.0+)?\s+)?(kg|l|card|box|pack|bottle|tin|strip|piece)$/i', $sizeDim, $m)) {
+            return strtolower($m[1]) === 'l' ? 'L' : $m[1];
         }
 
         return 'Unit';
@@ -122,6 +124,10 @@ class ShopProduct extends Model
         }
 
         $fmt = rtrim(rtrim(number_format($stock, 3, '.', ''), '0'), '.');
+
+        if (strtolower($baseLabel) === 'unit') {
+            return $fmt === '1' ? '1 unit' : "{$fmt} units";
+        }
 
         return "{$fmt} {$baseLabel}";
     }
