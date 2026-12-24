@@ -64,13 +64,7 @@ class ShopPortalController extends Controller
 
     private function publicUrl(?string $path): ?string
     {
-        if (blank($path)) {
-            return null;
-        }
-
-        return Storage::disk('public')->exists($path)
-            ? Storage::disk('public')->url($path)
-            : null;
+        return \App\Support\MediaStorage::url($path);
     }
 
     private function formatDistributorCard(Shop $shop): array
@@ -1025,7 +1019,7 @@ class ShopPortalController extends Controller
 
         $slipPath = null;
         if ($request->hasFile('bank_slip') && $request->file('bank_slip')->isValid()) {
-            $slipPath = $request->file('bank_slip')->store('bank-slips', 'public');
+            $slipPath = $request->file('bank_slip')->store('bank-slips', \App\Support\MediaStorage::disk());
         }
 
         $payment = ShopPayment::create([
@@ -1188,7 +1182,7 @@ class ShopPortalController extends Controller
         $logoPath = null;
 
         if ($request->hasFile('shop_logo') && $request->file('shop_logo')->isValid()) {
-            $logoPath = $request->file('shop_logo')->store('shop-logos', 'public');
+            $logoPath = $request->file('shop_logo')->store('shop-logos', \App\Support\MediaStorage::disk());
         }
 
         DB::transaction(function () use ($user, $validated, $newEmail, $logoPath): void {

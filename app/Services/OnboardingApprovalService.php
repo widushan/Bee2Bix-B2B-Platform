@@ -51,10 +51,11 @@ class OnboardingApprovalService
             }
 
             $distributorLogo = $submission->business_logo;
-            if (filled($distributorLogo) && Storage::disk('public')->exists($distributorLogo)) {
+            $mediaDisk = \App\Support\MediaStorage::disk();
+            if (filled($distributorLogo) && ! \App\Support\MediaStorage::isCloudinary() && Storage::disk($mediaDisk)->exists($distributorLogo)) {
                 $extension = pathinfo($distributorLogo, PATHINFO_EXTENSION) ?: 'png';
                 $targetPath = 'distributor-logos/' . Str::uuid() . '.' . $extension;
-                Storage::disk('public')->copy($distributorLogo, $targetPath);
+                Storage::disk($mediaDisk)->copy($distributorLogo, $targetPath);
                 $distributorLogo = $targetPath;
             }
 

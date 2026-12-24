@@ -71,7 +71,7 @@ class AdminShopPaymentResource extends Resource
 
                 Tables\Columns\ImageColumn::make('bank_slip')
                     ->label('Slip')
-                    ->disk('public')
+                    ->disk(\App\Support\MediaStorage::disk())
                     ->size(38)
                     ->placeholder('—'),
 

@@ -62,7 +62,7 @@ class SupplierResource extends DistributorResourceBase
 
                     FileUpload::make('logo')
                         ->label('Supplier Logo')
-                        ->disk('public')
+                        ->disk(\App\Support\MediaStorage::disk())
                         ->directory('supplier-logos')
                         ->image()
                         ->maxSize(1023)

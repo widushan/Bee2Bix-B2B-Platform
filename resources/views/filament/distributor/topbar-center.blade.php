@@ -8,9 +8,7 @@
         ? "{$name} — Sales Rep ({$salesRep->name})"
         : "{$name} — Distributor";
     $logoPath = $distributor?->business_logo;
-    $logoUrl = (filled($logoPath) && \Illuminate\Support\Facades\Storage::disk('public')->exists($logoPath))
-        ? \Illuminate\Support\Facades\Storage::disk('public')->url($logoPath)
-        : null;
+    $logoUrl = \App\Support\MediaStorage::url($logoPath);
 @endphp
 
 <style>

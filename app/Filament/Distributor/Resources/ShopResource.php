@@ -71,7 +71,7 @@ class ShopResource extends DistributorResourceBase
 
                         FileUpload::make('shop_logo')
                             ->label('Shop Logo')
-                            ->disk('public')
+                            ->disk(\App\Support\MediaStorage::disk())
                             ->directory('shop-logos')
                             ->image()
                             ->maxSize(1023)
@@ -148,7 +148,7 @@ class ShopResource extends DistributorResourceBase
             ->columns([
                 Tables\Columns\ImageColumn::make('shop_logo')
                     ->label('Logo')
-                    ->disk('public')
+                    ->disk(\App\Support\MediaStorage::disk())
                     ->circular()
                     ->size(38)
                     ->defaultImageUrl(asset('images/bee2bix-logo.png')),

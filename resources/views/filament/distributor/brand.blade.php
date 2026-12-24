@@ -2,9 +2,7 @@
     $distributor = \App\Support\DistributorContext::current();
     $name = $distributor?->business_name ?? 'Bee2Bix Distributor';
     $logoPath = $distributor?->business_logo;
-    $logoUrl = (filled($logoPath) && \Illuminate\Support\Facades\Storage::disk('public')->exists($logoPath))
-        ? \Illuminate\Support\Facades\Storage::disk('public')->url($logoPath)
-        : asset('images/bee2bix-logo.png');
+    $logoUrl = \App\Support\MediaStorage::url($logoPath) ?? asset('images/bee2bix-logo.png');
 @endphp
 
 <div style="display: flex; align-items: center; gap: 0.65rem; min-width: 0; max-width: 100%;">

@@ -109,7 +109,7 @@ class ShopPaymentResource extends DistributorResourceBase
 
                     FileUpload::make('bank_slip')
                         ->label('Bank Slip Image')
-                        ->disk('public')
+                        ->disk(\App\Support\MediaStorage::disk())
                         ->directory('bank-slips')
                         ->image()
                         ->maxSize(2048)
@@ -140,7 +140,7 @@ class ShopPaymentResource extends DistributorResourceBase
 
                 Tables\Columns\ImageColumn::make('bank_slip')
                     ->label('Slip')
-                    ->disk('public')
+                    ->disk(\App\Support\MediaStorage::disk())
                     ->size(40)
                     ->placeholder('—'),
 

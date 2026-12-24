@@ -48,13 +48,7 @@ class DistributorMobileApiController extends Controller
 
     private function publicUrl(?string $path): ?string
     {
-        if (blank($path)) {
-            return null;
-        }
-
-        return Storage::disk('public')->exists($path)
-            ? Storage::disk('public')->url($path)
-            : null;
+        return \App\Support\MediaStorage::url($path);
     }
 
     public function dashboard(Request $request): JsonResponse

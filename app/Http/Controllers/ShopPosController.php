@@ -35,13 +35,7 @@ class ShopPosController extends Controller
 
     private function publicUrl(?string $path): ?string
     {
-        if (blank($path)) {
-            return null;
-        }
-
-        return Storage::disk('public')->exists($path)
-            ? Storage::disk('public')->url($path)
-            : null;
+        return \App\Support\MediaStorage::url($path);
     }
 
     private function formatSale(ShopSale $sale, bool $withBarcode = false): array

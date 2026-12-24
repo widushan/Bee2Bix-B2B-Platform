@@ -1,8 +1,7 @@
 @php
     $record = $getRecord();
-    $logoUrl = filled($record->business_logo)
-        ? \Illuminate\Support\Facades\Storage::disk('public')->url($record->business_logo)
-        : asset('images/bee2bix-logo.png');
+    $logoUrl = \App\Support\MediaStorage::url($record->business_logo)
+        ?? asset('images/bee2bix-logo.png');
 @endphp
 
 <div style="display: flex; align-items: center; gap: 0.75rem; padding: 0.25rem 0;">

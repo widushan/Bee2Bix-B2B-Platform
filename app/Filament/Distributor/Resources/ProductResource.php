@@ -134,7 +134,7 @@ class ProductResource extends DistributorResourceBase
                                     ->maxLength(120),
                                 FileUpload::make('logo')
                                     ->label('Brand Logo')
-                                    ->disk('public')
+                                    ->disk(\App\Support\MediaStorage::disk())
                                     ->directory('brand-logos')
                                     ->image()
                                     ->maxSize(1023)
@@ -282,7 +282,7 @@ class ProductResource extends DistributorResourceBase
                     ->schema([
                         FileUpload::make('images')
                             ->label('Product Images (Max 4, each under 1 MB)')
-                            ->disk('public')
+                            ->disk(\App\Support\MediaStorage::disk())
                             ->directory('product-images')
                             ->image()
                             ->multiple()
@@ -307,7 +307,7 @@ class ProductResource extends DistributorResourceBase
             ->columns([
                 Tables\Columns\ImageColumn::make('images')
                     ->label('Image')
-                    ->disk('public')
+                    ->disk(\App\Support\MediaStorage::disk())
                     ->circular()
                     ->stacked()
                     ->limit(2)

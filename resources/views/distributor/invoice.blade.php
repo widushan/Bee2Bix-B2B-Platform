@@ -1,7 +1,5 @@
 @php
-    $distributorLogoUrl = (filled($distributor->business_logo) && \Illuminate\Support\Facades\Storage::disk('public')->exists($distributor->business_logo))
-        ? \Illuminate\Support\Facades\Storage::disk('public')->url($distributor->business_logo)
-        : null;
+    $distributorLogoUrl = \App\Support\MediaStorage::url($distributor->business_logo);
 
     $invoiceCode = $order->invoice_number ?? $order->order_number;
     $barcodeSvg = \App\Support\Code128Barcode::toSvg($invoiceCode, 38, 1.35);

@@ -150,7 +150,7 @@ class SupplierPaymentResource extends DistributorResourceBase
 
                     FileUpload::make('payment_slip')
                         ->label('Payment Receipt / Bank Slip (Optional)')
-                        ->disk('public')
+                        ->disk(\App\Support\MediaStorage::disk())
                         ->directory('supplier-payment-slips')
                         ->image()
                         ->maxSize(2048)
@@ -191,7 +191,7 @@ class SupplierPaymentResource extends DistributorResourceBase
 
                 Tables\Columns\ImageColumn::make('payment_slip')
                     ->label('Slip')
-                    ->disk('public')
+                    ->disk(\App\Support\MediaStorage::disk())
                     ->size(40)
                     ->placeholder('—'),
 

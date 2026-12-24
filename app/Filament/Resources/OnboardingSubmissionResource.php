@@ -107,7 +107,7 @@ class OnboardingSubmissionResource extends Resource
                     ->schema([
                         ImageEntry::make('business_logo')
                             ->label('Business Logo')
-                            ->disk('public')
+                            ->disk(\App\Support\MediaStorage::disk())
                             ->height(80)
                             ->placeholder('No logo uploaded')
                             ->columnSpanFull(),
@@ -168,7 +168,7 @@ class OnboardingSubmissionResource extends Resource
 
                 Tables\Columns\ImageColumn::make('business_logo')
                     ->label('Logo')
-                    ->disk('public')
+                    ->disk(\App\Support\MediaStorage::disk())
                     ->circular()
                     ->size(40)
                     ->defaultImageUrl(asset('images/bee2bix-logo.png')),

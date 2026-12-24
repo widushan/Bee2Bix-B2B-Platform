@@ -15,9 +15,8 @@
             ->where('status', \App\Models\Order::STATUS_DELIVERED)
             ->count();
     } else {
-        $logoUrl = ($distributor && filled($distributor->business_logo) && \Illuminate\Support\Facades\Storage::disk('public')->exists($distributor->business_logo))
-            ? \Illuminate\Support\Facades\Storage::disk('public')->url($distributor->business_logo)
-            : $user?->getFilamentAvatarUrl();
+        $logoUrl = \App\Support\MediaStorage::url($distributor?->business_logo)
+            ?? $user?->getFilamentAvatarUrl();
     }
 @endphp
 

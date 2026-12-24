@@ -120,7 +120,7 @@ class DistributorResource extends Resource
 
                         FileUpload::make('business_logo')
                             ->label('Business Logo')
-                            ->disk('public')
+                            ->disk(\App\Support\MediaStorage::disk())
                             ->directory('distributor-logos')
                             ->image()
                             ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])
@@ -225,7 +225,7 @@ class DistributorResource extends Resource
                     ->schema([
                         ImageEntry::make('business_logo')
                             ->label('Business Logo')
-                            ->disk('public')
+                            ->disk(\App\Support\MediaStorage::disk())
                             ->height(80)
                             ->placeholder('No logo uploaded')
                             ->columnSpanFull(),

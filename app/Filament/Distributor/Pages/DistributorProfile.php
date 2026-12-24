@@ -119,7 +119,7 @@ class DistributorProfile extends EditProfile
                     ->schema([
                         FileUpload::make('business_logo')
                             ->label('Business Logo')
-                            ->disk('public')
+                            ->disk(\App\Support\MediaStorage::disk())
                             ->directory('distributor-logos')
                             ->image()
                             ->maxSize(1023)
@@ -172,7 +172,7 @@ class DistributorProfile extends EditProfile
                     ->schema([
                         FileUpload::make('avatar')
                             ->label($isOwner ? 'Owner Profile Photo' : 'Profile Photo')
-                            ->disk('public')
+                            ->disk(\App\Support\MediaStorage::disk())
                             ->directory('avatars')
                             ->image()
                             ->avatar()

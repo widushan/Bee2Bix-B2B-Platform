@@ -76,10 +76,7 @@ class DistributorExportController extends Controller
 
         $report = DistributorReportsPage::buildReportPayload($distributor->id, $period, $from, $to);
 
-        $distributorLogoDataUri = null;
-        if (filled($distributor->business_logo) && Storage::disk('public')->exists($distributor->business_logo)) {
-            $distributorLogoDataUri = $this->fileToPdfSafeDataUri(Storage::disk('public')->path($distributor->business_logo));
-        }
+        $distributorLogoDataUri = \App\Support\MediaStorage::pdfSafeDataUri($distributor->business_logo);
 
         $bee2bixLogoPdfPath = public_path('images/bee2bix-logo-pdf.jpg');
         $bee2bixLogoPngPath = public_path('images/bee2bix-logo.png');
@@ -109,10 +106,7 @@ class DistributorExportController extends Controller
 
         $grn->load(['supplier', 'items', 'creator']);
 
-        $distributorLogoDataUri = null;
-        if (filled($distributor->business_logo) && Storage::disk('public')->exists($distributor->business_logo)) {
-            $distributorLogoDataUri = $this->fileToPdfSafeDataUri(Storage::disk('public')->path($distributor->business_logo));
-        }
+        $distributorLogoDataUri = \App\Support\MediaStorage::pdfSafeDataUri($distributor->business_logo);
 
         $bee2bixLogoPdfPath = public_path('images/bee2bix-logo-pdf.jpg');
         $bee2bixLogoPngPath = public_path('images/bee2bix-logo.png');

@@ -97,14 +97,17 @@ class User extends Authenticatable implements FilamentUser, HasAvatar
 
     public function getFilamentAvatarUrl(): ?string
     {
-        if (filled($this->avatar) && Storage::disk('public')->exists($this->avatar)) {
-            return Storage::disk('public')->url($this->avatar);
+        if (filled($this->avatar)) {
+            $avatarUrl = \App\Support\MediaStorage::url($this->avatar);
+            if ($avatarUrl !== null) {
+                return $avatarUrl;
+            }
         }
 
         if ($this->isDistributor()) {
             $logo = $this->distributor?->business_logo;
-            if (filled($logo) && Storage::disk('public')->exists($logo)) {
-                return Storage::disk('public')->url($logo);
+            if (filled($logo)) {
+                return \App\Support\MediaStorage::url($logo);
             }
         }
 

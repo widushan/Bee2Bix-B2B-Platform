@@ -15,6 +15,7 @@
 /.zed
 /auth.json
 /database/database.sqlite
+/database/tidb-data-only.sql
 /node_modules
 /public/build
 /public/css/filament

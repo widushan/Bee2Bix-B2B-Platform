@@ -33,7 +33,7 @@ class AdminProfile extends EditProfile
                     ->schema([
                         FileUpload::make('avatar')
                             ->label('Profile Photo')
-                            ->disk('public')
+                            ->disk(\App\Support\MediaStorage::disk())
                             ->directory('avatars')
                             ->image()
                             ->avatar()

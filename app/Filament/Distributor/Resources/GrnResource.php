@@ -638,7 +638,7 @@ class GrnResource extends DistributorResourceBase
 
                 FileUpload::make('payment_slip')
                     ->label('Payment Slip / Receipt (Optional)')
-                    ->disk('public')
+                    ->disk(\App\Support\MediaStorage::disk())
                     ->directory('supplier-payment-slips')
                     ->image()
                     ->maxSize(2048),

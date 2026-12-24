@@ -1,8 +1,6 @@
 @php
     $record = $getRecord();
-    $logoUrl = filled($record->logo)
-        ? \Illuminate\Support\Facades\Storage::disk('public')->url($record->logo)
-        : null;
+    $logoUrl = \App\Support\MediaStorage::url($record->logo);
 @endphp
 
 <div style="display: flex; align-items: center; gap: 0.75rem; padding: 0.25rem 0;">

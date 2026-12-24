@@ -49,7 +49,7 @@ class BrandResource extends DistributorResourceBase
 
                 FileUpload::make('logo')
                     ->label('Brand Logo')
-                    ->disk('public')
+                    ->disk(\App\Support\MediaStorage::disk())
                     ->directory('brand-logos')
                     ->image()
                     ->maxSize(1023)

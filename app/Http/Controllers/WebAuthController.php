@@ -151,10 +151,7 @@ class WebAuthController extends Controller
             ->orderByRaw("CASE WHEN status = 'approved' THEN 0 ELSE 1 END")
             ->first();
 
-        $shopLogoUrl = null;
-        if ($primaryShop && filled($primaryShop->shop_logo) && Storage::disk('public')->exists($primaryShop->shop_logo)) {
-            $shopLogoUrl = Storage::disk('public')->url($primaryShop->shop_logo);
-        }
+        $shopLogoUrl = \App\Support\MediaStorage::url($primaryShop?->shop_logo);
 
         return view('welcome', [
             'pageMode' => 'shop',
