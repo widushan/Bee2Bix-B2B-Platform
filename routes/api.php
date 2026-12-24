@@ -67,6 +67,7 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
 
             Route::get('/payments', [ShopPortalController::class, 'payments'])->name('payments.index');
             Route::post('/payments', [ShopPortalController::class, 'submitPayment'])->name('payments.store');
+            Route::get('/order-payments-summary', [ShopPortalController::class, 'orderPaymentsSummary'])->name('order-payments-summary');
 
             Route::get('/returns', [ShopPortalController::class, 'returns'])->name('returns.index');
             Route::post('/returns', [ShopPortalController::class, 'submitReturn'])->name('returns.store');

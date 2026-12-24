@@ -22,6 +22,7 @@ use App\Services\InventoryService;
 use App\Services\ShopInventoryService;
 use App\Support\Bee2BixConstants;
 use App\Support\QrCodeSvg;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -31,6 +32,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ShopPortalController extends Controller
 {
@@ -728,6 +730,266 @@ class ShopPortalController extends Controller
             'distributors' => $shops->map(fn (Shop $s) => $this->formatDistributorCard($s))->values()->all(),
             'payments' => $payments,
         ]);
+    }
+
+    public function orderPaymentsSummary(Request $request): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+
+        return response()->json([
+            'ok' => true,
+            ...$this->buildOrderPaymentsSummaryPayload($user, $request),
+        ]);
+    }
+
+    public function exportOrderPaymentsSummaryCsv(Request $request): StreamedResponse
+    {
+        $user = $this->ensureShopOwner($request);
+        $payload = $this->buildOrderPaymentsSummaryPayload($user, $request);
+        $filename = 'bee2bix-order-payments-summary-' . now()->format('Y-m-d') . '.csv';
+
+        return response()->streamDownload(function () use ($payload): void {
+            $handle = fopen('php://output', 'w');
+
+            fputcsv($handle, ['Bee2Bix Shop Order Payments Summary', $payload['period_label'], $payload['selected_distributor_name']]);
+            fputcsv($handle, []);
+            fputcsv($handle, ['Order No', 'Invoice No', 'Date', 'Distributor', 'Order Status', 'Payment Method', 'Payment Status', 'Order Total (LKR)', 'Paid (LKR)', 'Pending Approval (LKR)', 'Balance Due (LKR)', 'Payment References']);
+
+            foreach ($payload['orders'] as $o) {
+                $refs = collect($o['payments'])->map(fn (array $p) => $p['payment_reference'] . ' (' . strtoupper($p['status']) . ': LKR ' . number_format($p['amount'], 2) . ')')->implode('; ');
+                fputcsv($handle, [
+                    $o['order_number'],
+                    $o['invoice_number'] ?? '',
+                    $o['created_at_human'] ?? '',
+                    $o['distributor_name'],
+                    strtoupper(str_replace('_', ' ', $o['status'])),
+                    strtoupper($o['payment_method']),
+                    strtoupper($o['payment_status']),
+                    $o['total_amount'],
+                    $o['paid_amount'],
+                    $o['pending_amount'],
+                    $o['balance_due'],
+                    $refs,
+                ]);
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
+    private function buildOrderPaymentsSummaryPayload(User $user, Request $request): array
+    {
+        $allShops = $this->getUserShops($user);
+
+        $rawDistributorId = (string) $request->query('distributor_id', 'all');
+        $selectedDistributorId = ($rawDistributorId !== '' && $rawDistributorId !== 'all' && is_numeric($rawDistributorId))
+            ? (int) $rawDistributorId
+            : null;
+
+        $filteredShops = $selectedDistributorId
+            ? $allShops->where('distributor_id', $selectedDistributorId)->values()
+            : $allShops;
+
+        $shopIds = $filteredShops->pluck('id')->all();
+
+        $period = (string) $request->query('period', 'all');
+        $customFrom = $request->query('from');
+        $customTo = $request->query('to');
+
+        [$start, $end, $periodLabel] = match ($period) {
+            'today' => [now()->startOfDay(), now()->endOfDay(), 'Today (' . now()->format('M d, Y') . ')'],
+            'week' => [now()->startOfWeek(), now()->endOfWeek(), 'This Week'],
+            'month' => [now()->startOfMonth(), now()->endOfMonth(), now()->format('F Y')],
+            'year' => [now()->startOfYear(), now()->endOfYear(), 'Year ' . now()->format('Y')],
+            'custom' => [
+                filled($customFrom) ? Carbon::parse($customFrom)->startOfDay() : now()->startOfMonth(),
+                filled($customTo) ? Carbon::parse($customTo)->endOfDay() : now()->endOfDay(),
+                (filled($customFrom) ? Carbon::parse($customFrom)->format('M d, Y') : 'Start')
+                    . ' – '
+                    . (filled($customTo) ? Carbon::parse($customTo)->format('M d, Y') : 'Today'),
+            ],
+            default => [null, null, 'All Time'],
+        };
+
+        $orders = Order::query()
+            ->with(['distributor', 'payments' => fn ($q) => $q->latest()])
+            ->whereIn('shop_id', $shopIds)
+            ->where('status', '!=', Order::STATUS_CANCELLED)
+            ->when($start && $end, fn ($q) => $q->whereBetween('created_at', [$start, $end]))
+            ->latest()
+            ->get();
+
+        $payments = ShopPayment::query()
+            ->with(['distributor', 'order'])
+            ->whereIn('shop_id', $shopIds)
+            ->when($start && $end, fn ($q) => $q
+                ->whereDate('payment_date', '>=', $start->toDateString())
+                ->whereDate('payment_date', '<=', $end->toDateString()))
+            ->latest('payment_date')
+            ->latest('id')
+            ->get();
+
+        $formattedOrders = $orders->map(function (Order $order): array {
+            $orderTotal = round((float) $order->total_amount, 2);
+            $linkedApproved = round((float) $order->payments->where('status', ShopPayment::STATUS_APPROVED)->sum('amount'), 2);
+            $linkedPending = round((float) $order->payments->where('status', ShopPayment::STATUS_PENDING)->sum('amount'), 2);
+
+            if ($order->payment_method === Order::PAYMENT_COD && $order->payment_status === Order::PAYMENT_STATUS_PAID) {
+                $paidAmount = max($orderTotal, $linkedApproved);
+            } else {
+                $paidAmount = $linkedApproved;
+            }
+            $balanceDue = round(max(0.0, $orderTotal - $paidAmount), 2);
+
+            return [
+                'id' => $order->id,
+                'order_number' => $order->order_number,
+                'invoice_number' => $order->invoice_number,
+                'invoice_url' => filled($order->invoice_number)
+                    ? route('shop.orders.invoice', ['order' => $order->id])
+                    : null,
+                'distributor_id' => $order->distributor_id,
+                'distributor_name' => $order->distributor?->business_name ?? 'Distributor',
+                'distributor_logo' => $this->publicUrl($order->distributor?->business_logo),
+                'status' => $order->status,
+                'payment_method' => $order->payment_method,
+                'payment_status' => $order->payment_status,
+                'total_amount' => $orderTotal,
+                'paid_amount' => $paidAmount,
+                'pending_amount' => $linkedPending,
+                'balance_due' => $balanceDue,
+                'created_at_human' => $order->created_at?->format('M d, Y h:i A'),
+                'payments' => $order->payments->map(fn (ShopPayment $p) => [
+                    'id' => $p->id,
+                    'payment_reference' => $p->payment_reference,
+                    'amount' => round((float) $p->amount, 2),
+                    'payment_method' => $p->payment_method,
+                    'payment_date' => $p->payment_date?->format('M d, Y'),
+                    'status' => $p->status,
+                    'bank_slip_url' => $this->publicUrl($p->bank_slip),
+                    'notes' => $p->notes,
+                ])->values()->all(),
+            ];
+        })->values();
+
+        $generalPayments = $payments
+            ->filter(fn (ShopPayment $p) => $p->order_id === null)
+            ->map(fn (ShopPayment $p) => [
+                'id' => $p->id,
+                'payment_reference' => $p->payment_reference,
+                'distributor_id' => $p->distributor_id,
+                'distributor_name' => $p->distributor?->business_name ?? 'Distributor',
+                'amount' => round((float) $p->amount, 2),
+                'payment_method' => $p->payment_method,
+                'payment_date' => $p->payment_date?->format('M d, Y'),
+                'status' => $p->status,
+                'bank_slip_url' => $this->publicUrl($p->bank_slip),
+                'notes' => $p->notes,
+            ])
+            ->values();
+
+        // Distributor-wise breakdown across all connected distributors (for the selected period)
+        $allShopIds = $allShops->pluck('id')->all();
+        $allPeriodOrders = $selectedDistributorId
+            ? Order::whereIn('shop_id', $allShopIds)
+                ->where('status', '!=', Order::STATUS_CANCELLED)
+                ->when($start && $end, fn ($q) => $q->whereBetween('created_at', [$start, $end]))
+                ->get()
+            : $orders;
+
+        $allPeriodPayments = $selectedDistributorId
+            ? ShopPayment::whereIn('shop_id', $allShopIds)
+                ->when($start && $end, fn ($q) => $q
+                    ->whereDate('payment_date', '>=', $start->toDateString())
+                    ->whereDate('payment_date', '<=', $end->toDateString()))
+                ->get()
+            : $payments;
+
+        $distributorBreakdown = $allShops->map(function (Shop $shop) use ($allPeriodOrders, $allPeriodPayments): array {
+            $dOrders = $allPeriodOrders->where('shop_id', $shop->id);
+            $dPayments = $allPeriodPayments->where('shop_id', $shop->id);
+
+            $codPaid = round((float) $dOrders
+                ->where('payment_method', Order::PAYMENT_COD)
+                ->where('payment_status', Order::PAYMENT_STATUS_PAID)
+                ->sum('total_amount'), 2);
+            $creditOrdered = round((float) $dOrders
+                ->where('payment_method', Order::PAYMENT_CREDIT)
+                ->sum('total_amount'), 2);
+            $approvedSlips = round((float) $dPayments
+                ->where('status', ShopPayment::STATUS_APPROVED)
+                ->sum('amount'), 2);
+            $pendingSlips = round((float) $dPayments
+                ->where('status', ShopPayment::STATUS_PENDING)
+                ->sum('amount'), 2);
+
+            return [
+                'distributor_id' => $shop->distributor_id,
+                'business_name' => $shop->distributor?->business_name ?? 'Distributor',
+                'business_logo' => $this->publicUrl($shop->distributor?->business_logo),
+                'orders_count' => $dOrders->count(),
+                'total_ordered' => round((float) $dOrders->sum('total_amount'), 2),
+                'cod_paid' => $codPaid,
+                'credit_ordered' => $creditOrdered,
+                'approved_payments' => $approvedSlips,
+                'pending_payments' => $pendingSlips,
+                'credit_limit' => round((float) $shop->credit_limit, 2),
+                'credit_balance' => round((float) $shop->credit_balance, 2),
+                'available_credit' => $shop->available_credit,
+            ];
+        })->values();
+
+        // Top-level summary metrics for the selected distributor(s) & period
+        $totalOrdered = round((float) $orders->sum('total_amount'), 2);
+        $codOrders = $orders->where('payment_method', Order::PAYMENT_COD);
+        $creditOrders = $orders->where('payment_method', Order::PAYMENT_CREDIT);
+        $codPaidAmount = round((float) $codOrders->where('payment_status', Order::PAYMENT_STATUS_PAID)->sum('total_amount'), 2);
+        $approvedPaymentsTotal = round((float) $payments->where('status', ShopPayment::STATUS_APPROVED)->sum('amount'), 2);
+        $pendingPayments = $payments->where('status', ShopPayment::STATUS_PENDING);
+        $rejectedPayments = $payments->where('status', ShopPayment::STATUS_REJECTED);
+
+        // Avoid double-counting COD orders that also have a linked approved ShopPayment
+        $approvedCodLinked = round((float) $payments
+            ->where('status', ShopPayment::STATUS_APPROVED)
+            ->filter(fn (ShopPayment $p) => $p->order && $p->order->payment_method === Order::PAYMENT_COD && $p->order->payment_status === Order::PAYMENT_STATUS_PAID)
+            ->sum('amount'), 2);
+        $totalSettled = round($codPaidAmount + max(0.0, $approvedPaymentsTotal - $approvedCodLinked), 2);
+        $settlementRatePct = $totalOrdered > 0 ? min(100.0, round(($totalSettled / $totalOrdered) * 100, 1)) : 0.0;
+
+        $selectedDist = $selectedDistributorId
+            ? $allShops->firstWhere('distributor_id', $selectedDistributorId)?->distributor?->business_name
+            : null;
+
+        return [
+            'period' => $period,
+            'period_label' => $periodLabel,
+            'selected_distributor_id' => $selectedDistributorId,
+            'selected_distributor_name' => $selectedDist ?: 'All Distributors',
+            'distributors' => $allShops->map(fn (Shop $s) => $this->formatDistributorCard($s))->values()->all(),
+            'summary' => [
+                'total_orders' => $orders->count(),
+                'total_ordered_amount' => $totalOrdered,
+                'cod_orders_count' => $codOrders->count(),
+                'cod_orders_amount' => round((float) $codOrders->sum('total_amount'), 2),
+                'credit_orders_count' => $creditOrders->count(),
+                'credit_orders_amount' => round((float) $creditOrders->sum('total_amount'), 2),
+                'total_paid_amount' => $totalSettled,
+                'approved_payments_count' => $payments->where('status', ShopPayment::STATUS_APPROVED)->count(),
+                'approved_payments_amount' => $approvedPaymentsTotal,
+                'pending_payments_count' => $pendingPayments->count(),
+                'pending_payments_amount' => round((float) $pendingPayments->sum('amount'), 2),
+                'rejected_payments_count' => $rejectedPayments->count(),
+                'outstanding_credit_balance' => round((float) $filteredShops->sum('credit_balance'), 2),
+                'credit_limit' => round((float) $filteredShops->sum('credit_limit'), 2),
+                'available_credit' => round((float) $filteredShops->sum(fn (Shop $s) => $s->available_credit), 2),
+                'settlement_rate_pct' => $settlementRatePct,
+            ],
+            'distributor_breakdown' => $distributorBreakdown->all(),
+            'orders' => $formattedOrders->all(),
+            'general_payments' => $generalPayments->all(),
+        ];
     }
 
     public function submitPayment(Request $request): JsonResponse

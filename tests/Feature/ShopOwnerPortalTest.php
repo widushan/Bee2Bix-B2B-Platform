@@ -820,4 +820,118 @@ class ShopOwnerPortalTest extends TestCase
         $this->assertSame('kg', $dhalBulk1kg->resolvedBaseUnitLabel());
         $this->assertSame('24.5 kg', $dhalBulk1kg->formatStockBreakdown());
     }
+
+    public function test_shop_order_payments_summary_supports_all_distributor_wise_periods_and_csv_export(): void
+    {
+        [, $distA] = $this->createDistributor('distA@ops.lk', 'Go Cart Wholesale');
+        [, $distB] = $this->createDistributor('distB@ops.lk', 'Med Way Wholesale');
+
+        $shopUser = User::create([
+            'name' => 'Summary Shop Owner',
+            'email' => 'summary@ops.lk',
+            'password' => Hash::make('Shop@#2027'),
+            'role' => User::ROLE_SHOP_OWNER,
+            'is_active' => true,
+        ]);
+
+        $shopA = Shop::create([
+            'distributor_id' => $distA->id,
+            'user_id' => $shopUser->id,
+            'shop_name' => 'Summary Mart',
+            'owner_name' => 'Summary Shop Owner',
+            'contact_no' => '+94 77 100 1000',
+            'location' => 'Colombo',
+            'email' => 'summary@ops.lk',
+            'credit_limit' => 200000,
+            'credit_balance' => 10000,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        $shopB = Shop::create([
+            'distributor_id' => $distB->id,
+            'user_id' => $shopUser->id,
+            'shop_name' => 'Summary Mart',
+            'owner_name' => 'Summary Shop Owner',
+            'contact_no' => '+94 77 100 1000',
+            'location' => 'Colombo',
+            'email' => 'summary@ops.lk',
+            'credit_limit' => 100000,
+            'credit_balance' => 5000,
+            'status' => Shop::STATUS_APPROVED,
+        ]);
+
+        $orderA = Order::create([
+            'distributor_id' => $distA->id,
+            'shop_id' => $shopA->id,
+            'payment_method' => Order::PAYMENT_CREDIT,
+            'payment_status' => Order::PAYMENT_STATUS_PARTIAL,
+            'subtotal' => 25000,
+            'discount_total' => 0,
+            'total_amount' => 25000,
+            'status' => Order::STATUS_DELIVERED,
+        ]);
+
+        ShopPayment::create([
+            'distributor_id' => $distA->id,
+            'shop_id' => $shopA->id,
+            'order_id' => $orderA->id,
+            'amount' => 15000,
+            'payment_method' => 'bank_transfer',
+            'payment_date' => now()->toDateString(),
+            'status' => ShopPayment::STATUS_APPROVED,
+        ]);
+
+        $orderB = Order::create([
+            'distributor_id' => $distB->id,
+            'shop_id' => $shopB->id,
+            'payment_method' => Order::PAYMENT_COD,
+            'payment_status' => Order::PAYMENT_STATUS_PAID,
+            'subtotal' => 8000,
+            'discount_total' => 0,
+            'total_amount' => 8000,
+            'status' => Order::STATUS_DELIVERED,
+        ]);
+
+        $this->actingAs($shopUser);
+
+        // 1. All Distributors + All Time
+        $this->getJson('/shop/api/order-payments-summary?distributor_id=all&period=all')
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('selected_distributor_name', 'All Distributors')
+            ->assertJsonPath('summary.total_orders', 2)
+            ->assertJsonPath('summary.total_ordered_amount', 33000)
+            ->assertJsonPath('summary.total_paid_amount', 23000)
+            ->assertJsonPath('summary.outstanding_credit_balance', 15000)
+            ->assertJsonCount(2, 'distributor_breakdown')
+            ->assertJsonCount(2, 'orders');
+
+        // 2. Single Distributor Filter (Go Cart Wholesale) + Monthly period
+        $this->getJson("/shop/api/order-payments-summary?distributor_id={$distA->id}&period=month")
+            ->assertOk()
+            ->assertJsonPath('selected_distributor_name', 'Go Cart Wholesale')
+            ->assertJsonPath('summary.total_orders', 1)
+            ->assertJsonPath('summary.total_ordered_amount', 25000)
+            ->assertJsonPath('summary.total_paid_amount', 15000)
+            ->assertJsonPath('summary.outstanding_credit_balance', 10000)
+            ->assertJsonPath('orders.0.balance_due', 10000)
+            ->assertJsonCount(1, 'orders.0.payments');
+
+        // 3. Today, Weekly, Annually, and Custom Range periods all succeed
+        foreach (['today', 'week', 'year'] as $p) {
+            $this->getJson("/shop/api/order-payments-summary?distributor_id=all&period={$p}")
+                ->assertOk()
+                ->assertJsonPath('summary.total_orders', 2);
+        }
+
+        $today = now()->toDateString();
+        $this->getJson("/shop/api/order-payments-summary?distributor_id=all&period=custom&from={$today}&to={$today}")
+            ->assertOk()
+            ->assertJsonPath('summary.total_orders', 2);
+
+        // 4. CSV Export works cleanly
+        $this->get("/shop/order-payments-summary/export?distributor_id={$distB->id}&period=all")
+            ->assertOk()
+            ->assertHeader('content-type', 'text/csv; charset=UTF-8');
+    }
 }

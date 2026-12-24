@@ -4,6 +4,7 @@ import {
     AlertTriangle,
     ArrowRight,
     Banknote,
+    BarChart3,
     Boxes,
     Building2,
     CheckCircle2,
@@ -68,6 +69,7 @@ import { ShopPosTab } from './ShopPosTab';
 import { ShopSalesTab } from './ShopSalesTab';
 import { ShopAccountsTab } from './ShopAccountsTab';
 import { ShopDashboardTab } from './ShopDashboardTab';
+import { ShopOrderPaymentsSummaryTab } from './ShopOrderPaymentsSummaryTab';
 
 type ShopTab =
     | 'dashboard'
@@ -79,6 +81,7 @@ type ShopTab =
     | 'stock'
     | 'orders'
     | 'payments'
+    | 'order_payments_summary'
     | 'returns'
     | 'profile';
 
@@ -199,6 +202,18 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         sales_rep_name: string | null;
         count: number;
     } | null>(null);
+    const [desktopNotifPermission, setDesktopNotifPermission] = useState<string>(() =>
+        typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+    );
+
+    const requestDesktopNotifPermission = useCallback(() => {
+        if (typeof window === 'undefined' || !('Notification' in window)) return;
+        if (Notification.permission === 'default') {
+            Notification.requestPermission()
+                .then((perm) => setDesktopNotifPermission(perm))
+                .catch(() => {});
+        }
+    }, []);
 
     const playDeliveryChime = useCallback((forcePlay = false) => {
         try {
@@ -233,6 +248,7 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
     }, []);
 
     const toggleDeliverySound = () => {
+        requestDesktopNotifPermission();
         setDeliverySoundMuted((prev) => {
             const next = !prev;
             try {
@@ -575,7 +591,59 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
     useEffect(() => {
         let cancelled = false;
         let pendingSoundOnClick = false;
+        let titleFlashTimer: number | null = null;
+        let flashToggle = false;
+        const baseDocTitle = document.title.replace(/^🚚 \(\d+\) Delivery Today! — /, '');
         const storageKey = 'bee2bix_shop_seen_delivery_ids';
+
+        const stopTitleFlash = () => {
+            if (titleFlashTimer !== null) {
+                window.clearInterval(titleFlashTimer);
+                titleFlashTimer = null;
+            }
+            document.title = baseDocTitle;
+        };
+
+        const startTitleFlash = (count: number) => {
+            stopTitleFlash();
+            const alertTitle = `🚚 (${Math.max(1, count)}) Delivery Today! — ${baseDocTitle}`;
+            flashToggle = true;
+            document.title = alertTitle;
+            titleFlashTimer = window.setInterval(() => {
+                flashToggle = !flashToggle;
+                document.title = flashToggle ? alertTitle : baseDocTitle;
+            }, 1200);
+        };
+
+        const fireDesktopNotification = (delivery: {
+            id: number;
+            order_number: string;
+            distributor_name: string;
+            total_amount: number;
+            delivery_otp: string | null;
+            sales_rep_name: string | null;
+        }) => {
+            if (typeof window === 'undefined' || !('Notification' in window)) return;
+            if (Notification.permission !== 'granted') return;
+            try {
+                const otpPart = delivery.delivery_otp ? ` • OTP: ${delivery.delivery_otp}` : '';
+                const n = new Notification('🚚 Incoming Wholesale Delivery Today — Bee2Bix', {
+                    body: `${delivery.distributor_name} dispatched ${delivery.order_number} (${formatLkr(delivery.total_amount)})${otpPart}`,
+                    icon: '/images/bee2bix-logo.png',
+                    tag: `bee2bix-delivery-${delivery.id}`,
+                });
+                n.onclick = () => {
+                    window.focus();
+                    stopTitleFlash();
+                    setOrderStatusFilter('out_for_delivery');
+                    setActiveTab('orders');
+                    setDeliveryAlert(null);
+                    n.close();
+                };
+            } catch {
+                // ignore OS notification error
+            }
+        };
 
         const readSeenIds = (): number[] => {
             try {
@@ -596,11 +664,13 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         };
 
         const unlockAndReplay = () => {
+            requestDesktopNotifPermission();
             if (!pendingSoundOnClick) return;
             pendingSoundOnClick = false;
             playDeliveryChime();
         };
         window.addEventListener('pointerdown', unlockAndReplay, { passive: true });
+        window.addEventListener('focus', stopTitleFlash);
 
         const checkDeliveries = async () => {
             try {
@@ -621,6 +691,8 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                     });
                     playDeliveryChime();
                     pendingSoundOnClick = true;
+                    startTitleFlash(Number(data.count || 1));
+                    fireDesktopNotification(data.latest_delivery);
                     // Refresh live dashboard & orders so "Incoming Wholesale Deliveries Today" updates immediately
                     loadOverview();
                     if (activeTab === 'orders') {
@@ -638,9 +710,11 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         return () => {
             cancelled = true;
             window.clearInterval(timer);
+            stopTitleFlash();
             window.removeEventListener('pointerdown', unlockAndReplay);
+            window.removeEventListener('focus', stopTitleFlash);
         };
-    }, [playDeliveryChime, loadOverview, loadOrders, activeTab, orderStatusFilter]);
+    }, [playDeliveryChime, requestDesktopNotifPermission, loadOverview, loadOrders, activeTab, orderStatusFilter]);
 
     useEffect(() => {
         if (activeTab === 'returns' && retDistributorId) {
@@ -1225,6 +1299,11 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                     icon: CreditCard,
                 },
                 {
+                    id: 'order_payments_summary',
+                    label: 'Order Payments Summary',
+                    icon: BarChart3,
+                },
+                {
                     id: 'returns',
                     label: 'Returns',
                     icon: RotateCcw,
@@ -1435,7 +1514,7 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                             </div>
                         )}
 
-                        <div className="flex items-center justify-between gap-2 pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                             <button
                                 type="button"
                                 onClick={() => {
@@ -1448,23 +1527,34 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                 <span>View Delivery &amp; OTP</span>
                                 <ArrowRight className="h-3.5 w-3.5" />
                             </button>
-                            <button
-                                type="button"
-                                onClick={toggleDeliverySound}
-                                className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-2.5 py-2 text-[11px] font-semibold text-white hover:bg-white/15"
-                            >
-                                {deliverySoundMuted ? (
-                                    <>
-                                        <VolumeX className="h-3.5 w-3.5 text-rose-300" />
-                                        <span>Muted</span>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Volume2 className="h-3.5 w-3.5 text-honey" />
-                                        <span>Sound ON</span>
-                                    </>
+                            <div className="flex items-center gap-1.5">
+                                {desktopNotifPermission === 'default' && (
+                                    <button
+                                        type="button"
+                                        onClick={requestDesktopNotifPermission}
+                                        className="rounded-xl border border-honey/40 bg-honey/15 px-2.5 py-2 text-[10.5px] font-bold text-honey hover:bg-honey/25"
+                                    >
+                                        Enable Popup
+                                    </button>
                                 )}
-                            </button>
+                                <button
+                                    type="button"
+                                    onClick={toggleDeliverySound}
+                                    className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-2.5 py-2 text-[11px] font-semibold text-white hover:bg-white/15"
+                                >
+                                    {deliverySoundMuted ? (
+                                        <>
+                                            <VolumeX className="h-3.5 w-3.5 text-rose-300" />
+                                            <span>Muted</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Volume2 className="h-3.5 w-3.5 text-honey" />
+                                            <span>Sound ON</span>
+                                        </>
+                                    )}
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -2426,6 +2516,19 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                     </div>
                                 )}
                             </>
+                        )}
+
+                        {/* ==================== ORDER PAYMENTS SUMMARY TAB ==================== */}
+                        {activeTab === 'order_payments_summary' && (
+                            <ShopOrderPaymentsSummaryTab
+                                showToast={showToast}
+                                onGoToUploadPayment={(distId) => {
+                                    if (distId) {
+                                        setPayDistributorId(String(distId));
+                                    }
+                                    setActiveTab('payments');
+                                }}
+                            />
                         )}
 
                         {/* ==================== PAYMENTS & BANK SLIPS TAB ==================== */}

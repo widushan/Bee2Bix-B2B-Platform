@@ -437,6 +437,80 @@ export interface ShopAccountsData {
     };
 }
 
+export interface OrderPaymentDetailLine {
+    id: number;
+    payment_reference: string;
+    amount: number;
+    payment_method: string;
+    payment_date: string | null;
+    status: 'pending' | 'approved' | 'rejected';
+    bank_slip_url: string | null;
+    notes: string | null;
+}
+
+export interface OrderPaymentSummaryRow {
+    id: number;
+    order_number: string;
+    invoice_number: string | null;
+    invoice_url: string | null;
+    distributor_id: number;
+    distributor_name: string;
+    distributor_logo: string | null;
+    status: string;
+    payment_method: 'cod' | 'credit';
+    payment_status: 'unpaid' | 'partial' | 'paid';
+    total_amount: number;
+    paid_amount: number;
+    pending_amount: number;
+    balance_due: number;
+    created_at_human: string | null;
+    payments: OrderPaymentDetailLine[];
+}
+
+export interface DistributorPaymentBreakdownRow {
+    distributor_id: number;
+    business_name: string;
+    business_logo: string | null;
+    orders_count: number;
+    total_ordered: number;
+    cod_paid: number;
+    credit_ordered: number;
+    approved_payments: number;
+    pending_payments: number;
+    credit_limit: number;
+    credit_balance: number;
+    available_credit: number;
+}
+
+export interface OrderPaymentsSummaryData {
+    period: string;
+    period_label: string;
+    selected_distributor_id: number | null;
+    selected_distributor_name: string;
+    distributors: ConnectedDistributor[];
+    summary: {
+        total_orders: number;
+        total_ordered_amount: number;
+        cod_orders_count: number;
+        cod_orders_amount: number;
+        credit_orders_count: number;
+        credit_orders_amount: number;
+        total_paid_amount: number;
+        approved_payments_count: number;
+        approved_payments_amount: number;
+        pending_payments_count: number;
+        pending_payments_amount: number;
+        rejected_payments_count: number;
+        outstanding_credit_balance: number;
+        credit_limit: number;
+        available_credit: number;
+        settlement_rate_pct: number;
+    };
+    distributor_breakdown: DistributorPaymentBreakdownRow[];
+    orders: OrderPaymentSummaryRow[];
+    general_payments: Array<OrderPaymentDetailLine & { distributor_id: number; distributor_name: string }>;
+}
+
 export interface CartItem {
     product: CatalogProduct;
     units: number;

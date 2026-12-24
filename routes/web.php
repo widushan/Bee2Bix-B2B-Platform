@@ -21,6 +21,7 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/shop/orders/{order}/invoice', [ShopPortalController::class, 'invoice'])->name('shop.orders.invoice');
     Route::get('/shop/pos/sales/{sale}/receipt', [ShopPosController::class, 'receipt'])->name('shop.pos.receipt');
     Route::get('/shop/accounts/export', [ShopPosController::class, 'exportAccountsCsv'])->name('shop.accounts.export');
+    Route::get('/shop/order-payments-summary/export', [ShopPortalController::class, 'exportOrderPaymentsSummaryCsv'])->name('shop.order-payments-summary.export');
 
     Route::prefix('/shop/api')->group(function (): void {
         Route::get('/overview', [ShopPortalController::class, 'overview'])->name('shop.api.overview');
@@ -32,6 +33,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/orders/{order}/cancel', [ShopPortalController::class, 'cancelOrder'])->name('shop.api.orders.cancel');
         Route::get('/payments', [ShopPortalController::class, 'payments'])->name('shop.api.payments.index');
         Route::post('/payments', [ShopPortalController::class, 'submitPayment'])->name('shop.api.payments.store');
+        Route::get('/order-payments-summary', [ShopPortalController::class, 'orderPaymentsSummary'])->name('shop.api.order-payments-summary');
         Route::get('/returns', [ShopPortalController::class, 'returns'])->name('shop.api.returns.index');
         Route::post('/returns', [ShopPortalController::class, 'submitReturn'])->name('shop.api.returns.store');
         Route::get('/stock', [ShopPortalController::class, 'stock'])->name('shop.api.stock.index');
