@@ -57,11 +57,13 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
         // 1. Shop Owner Mobile App API (Wholesale Ordering + My Stock + POS + Accounts)
         Route::prefix('shop')->name('shop.')->group(function (): void {
             Route::get('/overview', [ShopPortalController::class, 'overview'])->name('overview');
+            Route::get('/deliveries-pulse', [ShopPortalController::class, 'deliveriesPulse'])->name('deliveries-pulse');
             Route::get('/distributors/{distributor}/catalog', [ShopPortalController::class, 'catalog'])->name('catalog');
 
             Route::get('/orders', [ShopPortalController::class, 'orders'])->name('orders.index');
             Route::post('/orders', [ShopPortalController::class, 'placeOrder'])->name('orders.store');
             Route::post('/orders/{order}/confirm-received', [ShopPortalController::class, 'confirmReceived'])->name('orders.confirm');
+            Route::post('/orders/{order}/cancel', [ShopPortalController::class, 'cancelOrder'])->name('orders.cancel');
 
             Route::get('/payments', [ShopPortalController::class, 'payments'])->name('payments.index');
             Route::post('/payments', [ShopPortalController::class, 'submitPayment'])->name('payments.store');
@@ -79,6 +81,8 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
             Route::post('/pos/sales', [ShopPosController::class, 'storeSale'])->name('pos.sales.store');
             Route::get('/pos/sales/lookup', [ShopPosController::class, 'lookupBill'])->name('pos.sales.lookup');
             Route::post('/pos/sales/{sale}/void', [ShopPosController::class, 'voidSale'])->name('pos.sales.void');
+            Route::get('/pos/credits', [ShopPosController::class, 'credits'])->name('pos.credits');
+            Route::post('/pos/sales/{sale}/settle-credit', [ShopPosController::class, 'settleCredit'])->name('pos.sales.settle-credit');
 
             Route::get('/accounts', [ShopPosController::class, 'accounts'])->name('accounts.index');
             Route::post('/accounts/expenses', [ShopPosController::class, 'storeExpense'])->name('accounts.expenses.store');
@@ -100,6 +104,7 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
             Route::post('/orders/{order}/ready', [DistributorMobileApiController::class, 'markReady'])->name('orders.ready');
             Route::post('/orders/{order}/dispatch', [DistributorMobileApiController::class, 'dispatchOrder'])->name('orders.dispatch');
             Route::post('/orders/{order}/confirm-delivery', [DistributorMobileApiController::class, 'confirmDelivery'])->name('orders.confirm-delivery');
+            Route::post('/orders/{order}/cancel', [DistributorMobileApiController::class, 'cancelOrder'])->name('orders.cancel');
 
             Route::get('/shop-payments', [DistributorMobileApiController::class, 'shopPayments'])->name('shop-payments.index');
             Route::post('/shop-payments/{payment}/approve', [DistributorMobileApiController::class, 'approvePayment'])->name('shop-payments.approve');

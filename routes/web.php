@@ -24,10 +24,12 @@ Route::middleware('auth')->group(function (): void {
 
     Route::prefix('/shop/api')->group(function (): void {
         Route::get('/overview', [ShopPortalController::class, 'overview'])->name('shop.api.overview');
+        Route::get('/deliveries-pulse', [ShopPortalController::class, 'deliveriesPulse'])->name('shop.api.deliveries-pulse');
         Route::get('/distributors/{distributor}/catalog', [ShopPortalController::class, 'catalog'])->name('shop.api.catalog');
         Route::get('/orders', [ShopPortalController::class, 'orders'])->name('shop.api.orders.index');
         Route::post('/orders', [ShopPortalController::class, 'placeOrder'])->name('shop.api.orders.store');
         Route::post('/orders/{order}/confirm-received', [ShopPortalController::class, 'confirmReceived'])->name('shop.api.orders.confirm');
+        Route::post('/orders/{order}/cancel', [ShopPortalController::class, 'cancelOrder'])->name('shop.api.orders.cancel');
         Route::get('/payments', [ShopPortalController::class, 'payments'])->name('shop.api.payments.index');
         Route::post('/payments', [ShopPortalController::class, 'submitPayment'])->name('shop.api.payments.store');
         Route::get('/returns', [ShopPortalController::class, 'returns'])->name('shop.api.returns.index');
@@ -41,6 +43,8 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/pos/sales', [ShopPosController::class, 'storeSale'])->name('shop.api.pos.sales.store');
         Route::get('/pos/sales/lookup', [ShopPosController::class, 'lookupBill'])->name('shop.api.pos.sales.lookup');
         Route::post('/pos/sales/{sale}/void', [ShopPosController::class, 'voidSale'])->name('shop.api.pos.sales.void');
+        Route::get('/pos/credits', [ShopPosController::class, 'credits'])->name('shop.api.pos.credits');
+        Route::post('/pos/sales/{sale}/settle-credit', [ShopPosController::class, 'settleCredit'])->name('shop.api.pos.sales.settle-credit');
         Route::get('/accounts', [ShopPosController::class, 'accounts'])->name('shop.api.accounts.index');
         Route::post('/accounts/expenses', [ShopPosController::class, 'storeExpense'])->name('shop.api.accounts.expenses.store');
         Route::delete('/accounts/expenses/{expense}', [ShopPosController::class, 'deleteExpense'])->name('shop.api.accounts.expenses.destroy');
@@ -59,4 +63,10 @@ Route::middleware('auth')->group(function (): void {
 
     Route::get('/distributor/reports/export/{type}', [DistributorExportController::class, 'exportReport'])
         ->name('distributor.reports.export');
+
+    Route::get('/distributor/reports/pdf', [DistributorExportController::class, 'reportPdf'])
+        ->name('distributor.reports.pdf');
+
+    Route::get('/distributor/api/pending-orders-pulse', [DistributorExportController::class, 'pendingOrdersPulse'])
+        ->name('distributor.orders.pulse');
 });

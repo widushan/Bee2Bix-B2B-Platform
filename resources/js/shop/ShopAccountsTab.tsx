@@ -3,15 +3,18 @@ import axios from 'axios';
 import {
     ArrowDownRight,
     ArrowUpRight,
+    CheckCircle2,
     Download,
     Loader2,
     Plus,
     RefreshCw,
     Trash2,
     TrendingUp,
+    Users,
     Wallet,
+    X,
 } from 'lucide-react';
-import { ShopAccountsData, formatLkr } from './types';
+import { CustomerCreditBill, ShopAccountsData, formatLkr } from './types';
 
 interface ShopAccountsTabProps {
     loading: boolean;
@@ -41,6 +44,49 @@ export function ShopAccountsTab({
     const [expDate, setExpDate] = useState(() => new Date().toISOString().slice(0, 10));
     const [expNotes, setExpNotes] = useState('');
     const [savingExp, setSavingExp] = useState(false);
+
+    // Customer credit settlement modal state
+    const [settleBill, setSettleBill] = useState<CustomerCreditBill | null>(null);
+    const [settleAmount, setSettleAmount] = useState('');
+    const [settleMethod, setSettleMethod] = useState<'cash' | 'card' | 'bank_transfer'>('cash');
+    const [settleNotes, setSettleNotes] = useState('');
+    const [savingSettle, setSavingSettle] = useState(false);
+
+    const openSettleModal = (bill: CustomerCreditBill) => {
+        setSettleBill(bill);
+        setSettleAmount(String(bill.balance_due));
+        setSettleMethod('cash');
+        setSettleNotes('');
+    };
+
+    const handleSettleCredit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!settleBill || savingSettle) return;
+
+        setSavingSettle(true);
+        try {
+            const res = await axios.post(`/shop/api/pos/sales/${settleBill.id}/settle-credit`, {
+                amount: Number(settleAmount || settleBill.balance_due),
+                payment_method: settleMethod,
+                notes: settleNotes.trim() || null,
+            });
+            if (res.data?.ok) {
+                showToast('success', res.data.message || 'Customer credit payment recorded!');
+                setSettleBill(null);
+                await onChangePeriod(
+                    period,
+                    period === 'custom' ? customFrom : undefined,
+                    period === 'custom' ? customTo : undefined
+                );
+            }
+        } catch (error) {
+            if (axios.isAxiosError(error)) {
+                showToast('error', error.response?.data?.message || 'Could not record customer payment.');
+            }
+        } finally {
+            setSavingSettle(false);
+        }
+    };
 
     const handleAddExpense = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -522,6 +568,100 @@ export function ShopAccountsTab({
                         </div>
                     </div>
 
+                    {/* Walk-in Customer Credit Ledger (POS Receivables) */}
+                    {data.customer_credits && (
+                        <div className="overflow-hidden rounded-2xl border border-navy/10 bg-white shadow-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-light-grey bg-[#F8FAFC] px-5 py-3.5">
+                                <div className="flex items-center gap-2">
+                                    <Users className="h-4 w-4 text-honey-dark" />
+                                    <span className="font-heading text-sm font-extrabold text-navy">
+                                        Walk-in Customer Credit Dues (POS Receivable)
+                                    </span>
+                                </div>
+                                <div className="flex items-center gap-2 text-xs">
+                                    <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 font-heading font-extrabold text-amber-800">
+                                        Due: {formatLkr(data.customer_credits.total_receivable)} ({data.customer_credits.unpaid_count} unpaid)
+                                    </span>
+                                </div>
+                            </div>
+                            {data.customer_credits.bills.length === 0 ? (
+                                <div className="p-8 text-center text-xs text-navy/55">
+                                    No customer credit POS bills recorded yet. Select &ldquo;Credit&rdquo; at POS Counter Billing to track customer dues here.
+                                </div>
+                            ) : (
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-left text-xs">
+                                        <thead className="bg-[#F4F7F9] text-[10px] font-bold uppercase text-navy/65">
+                                            <tr>
+                                                <th className="px-4 py-2.5">Bill / Date</th>
+                                                <th className="px-4 py-2.5">Customer</th>
+                                                <th className="px-4 py-2.5 text-right">Bill Total</th>
+                                                <th className="px-4 py-2.5 text-right">Paid</th>
+                                                <th className="px-4 py-2.5 text-right">Balance Due</th>
+                                                <th className="px-4 py-2.5">Status</th>
+                                                <th className="px-4 py-2.5 text-right">Action</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-light-grey">
+                                            {data.customer_credits.bills.map((bill) => (
+                                                <tr key={bill.id} className="hover:bg-[#FAFBFD]">
+                                                    <td className="px-4 py-2.5">
+                                                        <div className="font-mono font-bold text-navy">{bill.bill_number}</div>
+                                                        <div className="text-[10px] text-navy/55">{bill.sold_at_human}</div>
+                                                    </td>
+                                                    <td className="px-4 py-2.5">
+                                                        <div className="font-semibold text-navy">{bill.customer_name}</div>
+                                                        {bill.customer_phone && (
+                                                            <div className="text-[10px] text-navy/55">{bill.customer_phone}</div>
+                                                        )}
+                                                    </td>
+                                                    <td className="px-4 py-2.5 text-right font-semibold text-navy">
+                                                        {formatLkr(bill.total_amount)}
+                                                    </td>
+                                                    <td className="px-4 py-2.5 text-right font-semibold text-emerald-700">
+                                                        {formatLkr(bill.credit_paid_amount)}
+                                                    </td>
+                                                    <td className="px-4 py-2.5 text-right font-heading font-extrabold text-amber-700">
+                                                        {formatLkr(bill.balance_due)}
+                                                    </td>
+                                                    <td className="px-4 py-2.5">
+                                                        <span
+                                                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                                                bill.credit_status === 'settled'
+                                                                    ? 'bg-emerald-50 text-emerald-700'
+                                                                    : bill.credit_status === 'partial'
+                                                                      ? 'bg-sky-50 text-sky-700'
+                                                                      : 'bg-amber-50 text-amber-800'
+                                                            }`}
+                                                        >
+                                                            {bill.credit_status}
+                                                        </span>
+                                                    </td>
+                                                    <td className="px-4 py-2.5 text-right">
+                                                        {bill.balance_due > 0 ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => openSettleModal(bill)}
+                                                                className="inline-flex items-center gap-1 rounded-lg bg-navy px-2.5 py-1 font-heading text-[11px] font-bold text-honey hover:bg-navy-light"
+                                                            >
+                                                                <CheckCircle2 className="h-3 w-3" />
+                                                                <span>Receive Payment</span>
+                                                            </button>
+                                                        ) : (
+                                                            <span className="text-[10px] font-semibold text-emerald-700">
+                                                                Settled {bill.settled_at_human ? `• ${bill.settled_at_human}` : ''}
+                                                            </span>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     {/* Unified Account Cashbook / Ledger */}
                     <div className="overflow-hidden rounded-2xl border border-navy/10 bg-white shadow-xs">
                         <div className="border-b border-light-grey bg-[#F8FAFC] px-5 py-3.5 font-heading text-sm font-extrabold text-navy">
@@ -593,6 +733,104 @@ export function ShopAccountsTab({
                     </div>
                 </>
             ) : null}
+
+            {/* Settle Customer Credit Modal */}
+            {settleBill && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-dark/50 p-4 backdrop-blur-xs">
+                    <form
+                        onSubmit={handleSettleCredit}
+                        className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+                    >
+                        <div className="flex items-center justify-between bg-navy px-5 py-4 text-white">
+                            <div>
+                                <h3 className="font-heading text-base font-extrabold">
+                                    Receive Customer Credit Payment
+                                </h3>
+                                <div className="text-[11px] text-honey">
+                                    {settleBill.bill_number} &bull; {settleBill.customer_name}
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setSettleBill(null)}
+                                className="rounded-lg p-1 text-white/80 hover:bg-white/10"
+                            >
+                                <X className="h-5 w-5" />
+                            </button>
+                        </div>
+
+                        <div className="p-5 space-y-4">
+                            <div className="rounded-xl bg-[#F4F7F9] px-3.5 py-2.5 text-xs flex justify-between">
+                                <span className="text-navy/70">Remaining Balance Due</span>
+                                <strong className="font-heading text-amber-800">{formatLkr(settleBill.balance_due)}</strong>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold text-navy/75">
+                                        Amount Received (LKR) *
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min="0.01"
+                                        max={settleBill.balance_due}
+                                        step="0.01"
+                                        required
+                                        value={settleAmount}
+                                        onChange={(e) => setSettleAmount(e.target.value)}
+                                        className="w-full rounded-xl border border-navy/15 px-3 py-2 text-sm font-bold text-navy outline-none focus:border-honey"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold text-navy/75">
+                                        Payment Method *
+                                    </label>
+                                    <select
+                                        value={settleMethod}
+                                        onChange={(e) => setSettleMethod(e.target.value as 'cash' | 'card' | 'bank_transfer')}
+                                        className="w-full rounded-xl border border-navy/15 bg-white px-3 py-2 text-sm font-semibold text-navy outline-none focus:border-honey"
+                                    >
+                                        <option value="cash">Cash</option>
+                                        <option value="card">Card</option>
+                                        <option value="bank_transfer">Bank / QR</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="mb-1 block text-xs font-semibold text-navy/75">
+                                    Notes (Optional)
+                                </label>
+                                <input
+                                    type="text"
+                                    value={settleNotes}
+                                    onChange={(e) => setSettleNotes(e.target.value)}
+                                    placeholder="e.g. Paid in cash at counter"
+                                    className="w-full rounded-xl border border-navy/15 px-3 py-2 text-sm text-navy outline-none focus:border-honey"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 border-t border-light-grey bg-[#F8FAFC] px-5 py-3.5">
+                            <button
+                                type="button"
+                                onClick={() => setSettleBill(null)}
+                                className="rounded-xl border border-navy/15 bg-white px-4 py-2 font-heading text-xs font-bold text-navy"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={savingSettle}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-navy px-4 py-2 font-heading text-xs font-bold text-honey hover:bg-navy-light disabled:opacity-50"
+                            >
+                                {savingSettle && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                                <span>Save Payment</span>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
         </>
     );
 }

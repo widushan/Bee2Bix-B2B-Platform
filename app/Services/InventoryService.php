@@ -8,7 +8,10 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\ShopPayment;
+use App\Models\ShopProduct;
+use App\Models\ShopProductLink;
 use App\Models\ShopReturn;
+use App\Models\ShopStockMovement;
 use App\Models\StockBatch;
 use App\Models\SupplierReturn;
 use App\Models\User;
@@ -202,8 +205,10 @@ class InventoryService
 
     public function confirmDelivery(Order $order, ?string $otp = null): void
     {
-        if (filled($otp) && filled($order->delivery_otp) && trim($otp) !== (string) $order->delivery_otp) {
-            throw new RuntimeException('Invalid delivery OTP entered.');
+        $normalizedOtp = self::extractDeliveryOtp($otp);
+
+        if (filled($normalizedOtp) && filled($order->delivery_otp) && $normalizedOtp !== (string) $order->delivery_otp) {
+            throw new RuntimeException('Invalid delivery OTP or QR code entered.');
         }
 
         $updates = [
@@ -218,6 +223,83 @@ class InventoryService
         $order->update($updates);
 
         app(ShopInventoryService::class)->syncDeliveredOrder($order->fresh());
+    }
+
+    /**
+     * Extracts the 6-digit OTP from either a raw OTP ("123456")
+     * or a scanned QR payload ("BEE2BIX-DELIVERY|ORD-...|123456").
+     */
+    public static function extractDeliveryOtp(?string $input): string
+    {
+        $raw = trim((string) ($input ?? ''));
+        if ($raw === '') {
+            return '';
+        }
+
+        if (str_starts_with(strtoupper($raw), 'BEE2BIX-DELIVERY|')) {
+            $parts = explode('|', $raw);
+            return trim((string) end($parts));
+        }
+
+        return $raw;
+    }
+
+    /**
+     * Cancel / Reject a wholesale order (pending, accepted, or ready_for_delivery).
+     * Automatically restores FIFO warehouse stock and reverses shop credit balance if already accepted.
+     */
+    public function cancelOrder(Order $order, ?string $reason = null): void
+    {
+        DB::transaction(function () use ($order, $reason): void {
+            $order = Order::with(['items.product', 'shop'])->lockForUpdate()->findOrFail($order->id);
+
+            if (in_array($order->status, [Order::STATUS_DELIVERED, Order::STATUS_CANCELLED], true)) {
+                throw new RuntimeException('Delivered or already cancelled orders cannot be cancelled.');
+            }
+
+            if ($order->status === Order::STATUS_OUT_FOR_DELIVERY) {
+                throw new RuntimeException('Orders already Out for Delivery cannot be cancelled directly.');
+            }
+
+            if ($order->stock_deducted) {
+                foreach ($order->items as $item) {
+                    $qty = round((float) $item->quantity, 2);
+                    if ($qty <= 0 || ! $item->product_id) {
+                        continue;
+                    }
+
+                    $latestBatch = StockBatch::where('distributor_id', $order->distributor_id)
+                        ->where('product_id', $item->product_id)
+                        ->orderByDesc('received_date')
+                        ->orderByDesc('id')
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($latestBatch) {
+                        $latestBatch->increment('remaining_quantity', $qty);
+                        $latestBatch->product?->syncStockFromBatches();
+                    } else {
+                        $item->product?->increment('stock_quantity', $qty);
+                    }
+                }
+
+                if ($order->payment_method === Order::PAYMENT_CREDIT && $order->shop) {
+                    $restoredBalance = max(0, round((float) $order->shop->credit_balance - (float) $order->total_amount, 2));
+                    $order->shop->update(['credit_balance' => $restoredBalance]);
+                }
+            }
+
+            $cancelNote = trim(implode(' | ', array_filter([
+                $order->notes,
+                'CANCELLED: ' . (filled($reason) ? trim((string) $reason) : 'Order cancelled'),
+            ])));
+
+            $order->update([
+                'status' => Order::STATUS_CANCELLED,
+                'stock_deducted' => false,
+                'notes' => $cancelNote,
+            ]);
+        });
     }
 
     /**
@@ -281,7 +363,55 @@ class InventoryService
                 'status' => ShopReturn::STATUS_APPROVED,
                 'restocked' => $restock && $return->condition === ShopReturn::CONDITION_RESELLABLE,
             ]);
+
+            // Auto-deduct returned quantity from the Shop Owner's own shelf inventory (if present)
+            $this->deductApprovedReturnFromShopInventory($return);
         });
+    }
+
+    private function deductApprovedReturnFromShopInventory(ShopReturn $return): void
+    {
+        $return->loadMissing(['shop', 'product']);
+        $shop = $return->shop;
+        $shopUserId = $shop?->user_id;
+
+        if (! $shopUserId && filled($shop?->email)) {
+            $shopUserId = User::whereRaw('LOWER(email) = ?', [strtolower(trim((string) $shop->email))])
+                ->where('role', User::ROLE_SHOP_OWNER)
+                ->value('id');
+        }
+
+        if (! $shopUserId || ! $return->product_id) {
+            return;
+        }
+
+        $shopProduct = ShopProductLink::where('user_id', $shopUserId)
+            ->where('distributor_product_id', $return->product_id)
+            ->first()?->shopProduct;
+
+        if (! $shopProduct && filled($return->product?->barcode)) {
+            $shopProduct = ShopProduct::where('user_id', $shopUserId)
+                ->where('barcode', trim((string) $return->product->barcode))
+                ->first();
+        }
+
+        if (! $shopProduct) {
+            return;
+        }
+
+        $available = round((float) $shopProduct->batches()->sum('remaining_quantity'), 4);
+        $qtyToDeduct = min($available, round((float) $return->quantity, 4));
+        if ($qtyToDeduct < 0.01) {
+            return;
+        }
+
+        app(ShopInventoryService::class)->recordMovement(
+            $shopProduct,
+            ShopStockMovement::TYPE_RETURN_OUT,
+            $qtyToDeduct,
+            (float) $return->unit_price,
+            "Approved return {$return->return_no} ({$return->condition})",
+        );
     }
 
     /**

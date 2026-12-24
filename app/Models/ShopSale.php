@@ -30,6 +30,9 @@ class ShopSale extends Model
         'profit_total',
         'amount_tendered',
         'change_amount',
+        'credit_paid_amount',
+        'credit_settled_at',
+        'credit_payment_method',
         'status',
         'notes',
         'sold_at',
@@ -45,8 +48,33 @@ class ShopSale extends Model
             'profit_total' => 'decimal:2',
             'amount_tendered' => 'decimal:2',
             'change_amount' => 'decimal:2',
+            'credit_paid_amount' => 'decimal:2',
+            'credit_settled_at' => 'datetime',
             'sold_at' => 'datetime',
         ];
+    }
+
+    public function getCreditBalanceDueAttribute(): float
+    {
+        if ($this->payment_method !== self::METHOD_CREDIT || $this->status !== self::STATUS_COMPLETED) {
+            return 0.0;
+        }
+
+        return round(max(0.0, (float) $this->total_amount - (float) $this->credit_paid_amount), 2);
+    }
+
+    public function getCreditStatusAttribute(): string
+    {
+        if ($this->payment_method !== self::METHOD_CREDIT) {
+            return 'paid';
+        }
+
+        $due = $this->credit_balance_due;
+        if ($due <= 0.009) {
+            return 'settled';
+        }
+
+        return (float) $this->credit_paid_amount > 0 ? 'partial' : 'unpaid';
     }
 
     public static function generateBillNumber(int $userId): string

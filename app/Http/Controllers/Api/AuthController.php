@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Distributor;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,6 +43,29 @@ class AuthController extends Controller
                 'ok' => false,
                 'message' => 'This account is currently inactive. Please contact Bee2Bix support.',
             ], 403);
+        }
+
+        if ($user->isDistributor()) {
+            $distributor = $user->distributor;
+            $blockReason = self::distributorAccessBlockReason($distributor);
+            if ($blockReason !== null) {
+                return response()->json(['ok' => false, 'message' => $blockReason], 403);
+            }
+        }
+
+        if ($user->isSalesRep()) {
+            $rep = $user->salesRep;
+            if (! $rep || ! $rep->is_active) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Your sales representative account is currently inactive. Please contact your distributor.',
+                ], 403);
+            }
+
+            $blockReason = self::distributorAccessBlockReason($rep->distributor);
+            if ($blockReason !== null) {
+                return response()->json(['ok' => false, 'message' => $blockReason], 403);
+            }
         }
 
         $token = $user->createToken($credentials['device_name'] ?? 'bee2bix-mobile')->plainTextToken;
@@ -112,6 +136,27 @@ class AuthController extends Controller
             'ok' => true,
             'message' => 'Password updated successfully.',
         ]);
+    }
+
+    public static function distributorAccessBlockReason(?Distributor $distributor): ?string
+    {
+        if (! $distributor) {
+            return 'No distributor profile is linked to this account. Please contact Bee2Bix administration.';
+        }
+
+        if ($distributor->status !== Distributor::STATUS_ACTIVE) {
+            return 'Your distributor account is currently ' . $distributor->status . '. Please contact Bee2Bix administration.';
+        }
+
+        if (in_array($distributor->subscription_status, [Distributor::SUBSCRIPTION_SUSPENDED, Distributor::SUBSCRIPTION_EXPIRED], true)) {
+            return 'Your distributor subscription is ' . $distributor->subscription_status . '. Please renew or contact Bee2Bix administration.';
+        }
+
+        if ($distributor->subscription_expires_at && $distributor->subscription_expires_at->copy()->endOfDay()->isPast()) {
+            return 'Your distributor subscription expired on ' . $distributor->subscription_expires_at->format('M d, Y') . '. Please contact Bee2Bix administration to renew.';
+        }
+
+        return null;
     }
 
     private function formatUser(User $user): array

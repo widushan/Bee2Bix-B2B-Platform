@@ -21,6 +21,7 @@ use App\Models\User;
 use App\Services\InventoryService;
 use App\Services\ShopInventoryService;
 use App\Support\Bee2BixConstants;
+use App\Support\QrCodeSvg;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -119,6 +120,12 @@ class ShopPortalController extends Controller
             'discount_total' => (float) $order->discount_total,
             'total_amount' => (float) $order->total_amount,
             'delivery_otp' => $order->delivery_otp,
+            'delivery_qr_payload' => ($order->status === Order::STATUS_OUT_FOR_DELIVERY && filled($order->delivery_otp))
+                ? "BEE2BIX-DELIVERY|{$order->order_number}|{$order->delivery_otp}"
+                : null,
+            'delivery_qr_svg' => ($order->status === Order::STATUS_OUT_FOR_DELIVERY && filled($order->delivery_otp))
+                ? QrCodeSvg::toSvg("BEE2BIX-DELIVERY|{$order->order_number}|{$order->delivery_otp}", 96)
+                : null,
             'sales_rep_name' => $order->salesRep?->name,
             'sales_rep_phone' => $order->salesRep?->phone,
             'notes' => $order->notes,
@@ -609,6 +616,69 @@ class ShopPortalController extends Controller
             'ok' => true,
             'message' => "Order {$order->order_number} marked as received!",
             'order' => $this->formatOrder($order),
+        ]);
+    }
+
+    public function cancelOrder(Request $request, Order $order): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+        $shopIds = $this->getUserShops($user)->pluck('id')->all();
+
+        abort_unless(in_array($order->shop_id, $shopIds, true), 403);
+
+        if ($order->status !== Order::STATUS_PENDING) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Only pending orders can be cancelled by the shop owner. Please contact the distributor for accepted orders.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        app(InventoryService::class)->cancelOrder(
+            $order,
+            $validated['reason'] ?? 'Cancelled by Shop Owner',
+        );
+
+        $order->refresh()->load(['distributor', 'salesRep', 'items']);
+
+        return response()->json([
+            'ok' => true,
+            'message' => "Order {$order->order_number} cancelled.",
+            'order' => $this->formatOrder($order),
+        ]);
+    }
+
+    public function deliveriesPulse(Request $request): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+        $shopIds = $this->getUserShops($user)->pluck('id')->all();
+
+        $outgoing = Order::query()
+            ->with(['distributor', 'salesRep'])
+            ->whereIn('shop_id', $shopIds)
+            ->where('status', Order::STATUS_OUT_FOR_DELIVERY)
+            ->orderByDesc('dispatched_at')
+            ->orderByDesc('id')
+            ->get();
+
+        $latest = $outgoing->first();
+
+        return response()->json([
+            'ok' => true,
+            'count' => $outgoing->count(),
+            'delivery_ids' => $outgoing->pluck('id')->values()->all(),
+            'latest_delivery' => $latest ? [
+                'id' => $latest->id,
+                'order_number' => $latest->order_number,
+                'distributor_name' => $latest->distributor?->business_name ?? 'Distributor',
+                'total_amount' => (float) $latest->total_amount,
+                'delivery_otp' => $latest->delivery_otp,
+                'sales_rep_name' => $latest->salesRep?->name,
+                'dispatched_at_human' => $latest->dispatched_at?->format('h:i A'),
+            ] : null,
         ]);
     }
 

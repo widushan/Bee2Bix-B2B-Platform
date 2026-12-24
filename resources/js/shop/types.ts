@@ -95,6 +95,8 @@ export interface ShopOrder {
     discount_total: number;
     total_amount: number;
     delivery_otp: string | null;
+    delivery_qr_payload?: string | null;
+    delivery_qr_svg?: string | null;
     sales_rep_name: string | null;
     sales_rep_phone: string | null;
     notes: string | null;
@@ -375,6 +377,20 @@ export interface ShopLedgerEntry {
     amount: number;
 }
 
+export interface CustomerCreditBill {
+    id: number;
+    bill_number: string;
+    customer_name: string;
+    customer_phone: string | null;
+    total_amount: number;
+    credit_paid_amount: number;
+    balance_due: number;
+    credit_status: 'unpaid' | 'partial' | 'settled' | 'paid';
+    credit_payment_method: string | null;
+    sold_at_human: string | null;
+    settled_at_human: string | null;
+}
+
 export interface ShopAccountsData {
     period: string;
     period_label: string;
@@ -414,6 +430,11 @@ export interface ShopAccountsData {
     }>;
     expenses: ShopExpenseRecord[];
     ledger: ShopLedgerEntry[];
+    customer_credits?: {
+        total_receivable: number;
+        unpaid_count: number;
+        bills: CustomerCreditBill[];
+    };
 }
 
 export interface CartItem {

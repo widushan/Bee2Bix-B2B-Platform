@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Filament\Distributor\Pages\Reports as DistributorReportsPage;
+use App\Filament\Distributor\Resources\OrderResource;
 use App\Models\Grn;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\Shop;
 use App\Support\DistributorContext;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
@@ -33,6 +36,67 @@ class DistributorExportController extends Controller
             'order' => $order,
             'distributor' => $distributor,
         ]);
+    }
+
+    public function pendingOrdersPulse(Request $request): JsonResponse
+    {
+        abort_unless(DistributorContext::isDistributorOwner(), 403);
+
+        $distributorId = (int) DistributorContext::id();
+
+        $pendingQuery = Order::where('distributor_id', $distributorId)
+            ->where('status', Order::STATUS_PENDING);
+
+        $latest = (clone $pendingQuery)->with('shop')->latest('id')->first();
+
+        return response()->json([
+            'ok' => true,
+            'pending_count' => (clone $pendingQuery)->count(),
+            'latest_order' => $latest ? [
+                'id' => $latest->id,
+                'order_number' => $latest->order_number,
+                'shop_name' => $latest->shop?->shop_name ?? 'Retail Shop',
+                'total_amount' => (float) $latest->total_amount,
+                'payment_method' => $latest->payment_method,
+                'url' => OrderResource::getUrl('view', ['record' => $latest]),
+            ] : null,
+        ]);
+    }
+
+    public function reportPdf(Request $request): Response
+    {
+        abort_unless(DistributorContext::isDistributorOwner(), 403);
+
+        $distributor = DistributorContext::current();
+        abort_unless($distributor !== null, 403);
+
+        $period = (string) $request->query('period', 'month');
+        $from = $request->query('from');
+        $to = $request->query('to');
+
+        $report = DistributorReportsPage::buildReportPayload($distributor->id, $period, $from, $to);
+
+        $distributorLogoDataUri = null;
+        if (filled($distributor->business_logo) && Storage::disk('public')->exists($distributor->business_logo)) {
+            $distributorLogoDataUri = $this->fileToPdfSafeDataUri(Storage::disk('public')->path($distributor->business_logo));
+        }
+
+        $bee2bixLogoPdfPath = public_path('images/bee2bix-logo-pdf.jpg');
+        $bee2bixLogoPngPath = public_path('images/bee2bix-logo.png');
+        $bee2bixLogoDataUri = is_file($bee2bixLogoPdfPath)
+            ? $this->fileToPdfSafeDataUri($bee2bixLogoPdfPath)
+            : (is_file($bee2bixLogoPngPath) ? $this->fileToPdfSafeDataUri($bee2bixLogoPngPath) : null);
+
+        $pdf = Pdf::loadView('distributor.report-pdf', [
+            'distributor' => $distributor,
+            'report' => $report,
+            'distributorLogoDataUri' => $distributorLogoDataUri,
+            'bee2bixLogoDataUri' => $bee2bixLogoDataUri,
+        ])->setPaper('a4', 'portrait');
+
+        $filename = 'bee2bix-report-' . $period . '-' . now()->format('Y-m-d') . '.pdf';
+
+        return $pdf->download($filename);
     }
 
     public function grnPdf(Request $request, Grn $grn, string $mode = 'stream'): Response
@@ -126,9 +190,14 @@ class DistributorExportController extends Controller
         $distributor = DistributorContext::current();
         abort_unless($distributor !== null, 403);
 
+        $period = (string) $request->query('period', 'all');
+        $from = $request->query('from');
+        $to = $request->query('to');
+        [$start, $end] = DistributorReportsPage::resolveDateRange($period, $from, $to);
+
         $filename = "bee2bix-{$type}-" . now()->format('Y-m-d') . '.csv';
 
-        return response()->streamDownload(function () use ($type, $distributor): void {
+        return response()->streamDownload(function () use ($type, $distributor, $start, $end): void {
             $handle = fopen('php://output', 'w');
 
             if ($type === 'outstanding-credit') {
@@ -170,6 +239,7 @@ class DistributorExportController extends Controller
                 fputcsv($handle, ['Order No', 'Invoice No', 'Shop', 'Payment Method', 'Payment Status', 'Order Status', 'Total (LKR)', 'Date']);
                 Order::where('distributor_id', $distributor->id)
                     ->with('shop')
+                    ->when($start && $end, fn ($q) => $q->whereBetween('created_at', [$start, $end]))
                     ->latest()
                     ->get()
                     ->each(function (Order $order) use ($handle): void {

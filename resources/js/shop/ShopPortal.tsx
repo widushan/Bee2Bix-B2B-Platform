@@ -32,7 +32,10 @@ import {
     ShoppingCart,
     Store,
     Trash2,
+    Truck,
     User,
+    Volume2,
+    VolumeX,
     Wallet,
     X,
 } from 'lucide-react';
@@ -178,6 +181,71 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         type: 'success' | 'error';
         text: string;
     } | null>(null);
+
+    // Incoming Wholesale Delivery live alert & chime sound state
+    const [deliverySoundMuted, setDeliverySoundMuted] = useState<boolean>(() => {
+        try {
+            return localStorage.getItem('bee2bix_shop_delivery_sound_muted') === '1';
+        } catch {
+            return false;
+        }
+    });
+    const [deliveryAlert, setDeliveryAlert] = useState<{
+        id: number;
+        order_number: string;
+        distributor_name: string;
+        total_amount: number;
+        delivery_otp: string | null;
+        sales_rep_name: string | null;
+        count: number;
+    } | null>(null);
+
+    const playDeliveryChime = useCallback((forcePlay = false) => {
+        try {
+            if (!forcePlay && localStorage.getItem('bee2bix_shop_delivery_sound_muted') === '1') {
+                return;
+            }
+            const AudioCtx =
+                window.AudioContext ||
+                (window as unknown as { webkitAudioContext?: typeof AudioContext })
+                    .webkitAudioContext;
+            if (!AudioCtx) return;
+            const ctx = new AudioCtx();
+            const now = ctx.currentTime;
+            // Warm 3-note delivery chime (E5 -> G#5 -> B5)
+            const notes = [659.25, 830.61, 987.77];
+            notes.forEach((freq, idx) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+                gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+                gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.14 + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.32);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now + idx * 0.14);
+                osc.stop(now + idx * 0.14 + 0.35);
+            });
+        } catch {
+            // Browser autoplay policy may silence audio until first interaction
+        }
+    }, []);
+
+    const toggleDeliverySound = () => {
+        setDeliverySoundMuted((prev) => {
+            const next = !prev;
+            try {
+                localStorage.setItem('bee2bix_shop_delivery_sound_muted', next ? '1' : '0');
+            } catch {
+                // ignore
+            }
+            if (!next) {
+                playDeliveryChime(true);
+            }
+            return next;
+        });
+    };
 
     // Catalog & Cart state
     const [selectedDistributorId, setSelectedDistributorId] = useState<number | null>(null);
@@ -503,6 +571,77 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         loadProfile,
     ]);
 
+    // Live polling for Incoming Wholesale Deliveries Today + Sound Chime Alert
+    useEffect(() => {
+        let cancelled = false;
+        let pendingSoundOnClick = false;
+        const storageKey = 'bee2bix_shop_seen_delivery_ids';
+
+        const readSeenIds = (): number[] => {
+            try {
+                const raw = sessionStorage.getItem(storageKey);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed.map(Number) : [];
+            } catch {
+                return [];
+            }
+        };
+
+        const writeSeenIds = (ids: number[]) => {
+            try {
+                sessionStorage.setItem(storageKey, JSON.stringify(ids));
+            } catch {
+                // ignore
+            }
+        };
+
+        const unlockAndReplay = () => {
+            if (!pendingSoundOnClick) return;
+            pendingSoundOnClick = false;
+            playDeliveryChime();
+        };
+        window.addEventListener('pointerdown', unlockAndReplay, { passive: true });
+
+        const checkDeliveries = async () => {
+            try {
+                const { data } = await axios.get('/shop/api/deliveries-pulse');
+                if (cancelled || !data?.ok) return;
+
+                const ids: number[] = Array.isArray(data.delivery_ids)
+                    ? data.delivery_ids.map(Number)
+                    : [];
+                const seen = readSeenIds();
+                const unseen = ids.filter((id) => !seen.includes(id));
+
+                if (unseen.length > 0 && data.latest_delivery) {
+                    writeSeenIds(Array.from(new Set([...seen, ...ids])));
+                    setDeliveryAlert({
+                        ...data.latest_delivery,
+                        count: Number(data.count || 1),
+                    });
+                    playDeliveryChime();
+                    pendingSoundOnClick = true;
+                    // Refresh live dashboard & orders so "Incoming Wholesale Deliveries Today" updates immediately
+                    loadOverview();
+                    if (activeTab === 'orders') {
+                        loadOrders(orderStatusFilter);
+                    }
+                }
+            } catch {
+                // Silent retry on transient network error
+            }
+        };
+
+        checkDeliveries();
+        const timer = window.setInterval(checkDeliveries, 10000);
+
+        return () => {
+            cancelled = true;
+            window.clearInterval(timer);
+            window.removeEventListener('pointerdown', unlockAndReplay);
+        };
+    }, [playDeliveryChime, loadOverview, loadOrders, activeTab, orderStatusFilter]);
+
     useEffect(() => {
         if (activeTab === 'returns' && retDistributorId) {
             axios
@@ -800,6 +939,29 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
             }
         } finally {
             setPlacingOrder(false);
+        }
+    };
+
+    const handleCancelOrder = async (orderId: number, orderNumber: string) => {
+        if (confirmingOrderId) return;
+        const confirmed = window.confirm(`Cancel pending order ${orderNumber}?`);
+        if (!confirmed) return;
+
+        setConfirmingOrderId(orderId);
+        try {
+            const { data } = await axios.post(`/shop/api/orders/${orderId}/cancel`, {
+                reason: 'Cancelled by Shop Owner',
+            });
+            if (data?.ok) {
+                showToast('success', data.message || 'Order cancelled.');
+                await Promise.all([loadOverview(), loadOrders(orderStatusFilter)]);
+            }
+        } catch (error) {
+            if (axios.isAxiosError(error)) {
+                showToast('error', error.response?.data?.message || 'Could not cancel order.');
+            }
+        } finally {
+            setConfirmingOrderId(null);
         }
     };
 
@@ -1176,8 +1338,32 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                         </span>
                     </button>
 
-                    {/* Right: Cart Button + Sign Out */}
+                    {/* Right: Delivery Sound Toggle + Cart Button + Sign Out */}
                     <div className="flex items-center gap-2.5">
+                        <button
+                            type="button"
+                            onClick={toggleDeliverySound}
+                            title={
+                                deliverySoundMuted
+                                    ? 'Incoming Delivery Sound Alert: OFF (Click to enable & test chime)'
+                                    : 'Incoming Delivery Sound Alert: ON (Click to mute)'
+                            }
+                            className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 font-heading text-[11px] font-bold transition ${
+                                deliverySoundMuted
+                                    ? 'border-navy/15 bg-white text-navy/50 hover:bg-light-grey'
+                                    : 'border-honey bg-honey/15 text-navy hover:bg-honey/30'
+                            }`}
+                        >
+                            {deliverySoundMuted ? (
+                                <VolumeX className="h-4 w-4 text-navy/45" />
+                            ) : (
+                                <Volume2 className="h-4 w-4 text-honey-dark" />
+                            )}
+                            <span className="hidden xl:inline">
+                                {deliverySoundMuted ? 'Alert Off' : 'Alert On'}
+                            </span>
+                        </button>
+
                         <button
                             type="button"
                             onClick={() => setCartOpen(true)}
@@ -1205,6 +1391,84 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                     </div>
                 </div>
             </header>
+
+            {/* Incoming Wholesale Delivery Live Sound Alert Card */}
+            {deliveryAlert && (
+                <div
+                    className="fixed bottom-5 right-5 z-50 w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-2xl border-2 border-honey bg-navy text-white shadow-2xl"
+                    role="alert"
+                >
+                    <div className="flex items-center justify-between border-b border-honey/25 bg-navy-dark px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                            <span className="h-2.5 w-2.5 rounded-full bg-honey animate-pulse" />
+                            <Truck className="h-4 w-4 text-honey" />
+                            <span className="font-heading text-[11px] font-extrabold uppercase tracking-wider text-honey">
+                                Incoming Wholesale Delivery Today
+                            </span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setDeliveryAlert(null)}
+                            className="rounded-md p-0.5 text-light-grey/70 hover:bg-white/10 hover:text-white"
+                            aria-label="Dismiss delivery alert"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
+                    <div className="p-4 space-y-2.5">
+                        <div>
+                            <div className="font-heading text-sm font-extrabold text-white">
+                                {deliveryAlert.distributor_name} dispatched your order!
+                            </div>
+                            <div className="mt-0.5 text-xs text-light-grey/80">
+                                {deliveryAlert.order_number} &bull; {formatLkr(deliveryAlert.total_amount)}
+                                {deliveryAlert.sales_rep_name ? ` • Rep: ${deliveryAlert.sales_rep_name}` : ''}
+                            </div>
+                        </div>
+
+                        {deliveryAlert.delivery_otp && (
+                            <div className="flex items-center justify-between rounded-xl bg-white/10 px-3 py-2 text-xs">
+                                <span className="text-light-grey/80">Delivery OTP</span>
+                                <span className="font-heading text-sm font-extrabold tracking-widest text-honey">
+                                    {deliveryAlert.delivery_otp}
+                                </span>
+                            </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setOrderStatusFilter('out_for_delivery');
+                                    setActiveTab('orders');
+                                    setDeliveryAlert(null);
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-honey px-3.5 py-2 font-heading text-xs font-extrabold text-navy-dark hover:bg-honey-light"
+                            >
+                                <span>View Delivery &amp; OTP</span>
+                                <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={toggleDeliverySound}
+                                className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-2.5 py-2 text-[11px] font-semibold text-white hover:bg-white/15"
+                            >
+                                {deliverySoundMuted ? (
+                                    <>
+                                        <VolumeX className="h-3.5 w-3.5 text-rose-300" />
+                                        <span>Muted</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Volume2 className="h-3.5 w-3.5 text-honey" />
+                                        <span>Sound ON</span>
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Toast Notification */}
             {toast && (
@@ -2039,6 +2303,19 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                                                 <RefreshCw className="h-3.5 w-3.5" />
                                                                 <span>Re-order</span>
                                                             </button>
+                                                            {order.status === 'pending' && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={confirmingOrderId === order.id}
+                                                                    onClick={() =>
+                                                                        handleCancelOrder(order.id, order.order_number)
+                                                                    }
+                                                                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 font-heading text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+                                                                >
+                                                                    <X className="h-3.5 w-3.5" />
+                                                                    <span>Cancel</span>
+                                                                </button>
+                                                            )}
                                                             {order.status === 'out_for_delivery' && (
                                                                 <button
                                                                     type="button"
@@ -2088,13 +2365,36 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                                             </div>
                                                             {order.status === 'out_for_delivery' &&
                                                                 order.delivery_otp && (
-                                                                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-honey bg-honey/15 px-3.5 py-2 text-xs">
-                                                                        <span className="font-semibold text-navy">
-                                                                            Your order is on the delivery lorry! Share this OTP with the driver or click &ldquo;Mark as Received&rdquo;.
-                                                                        </span>
-                                                                        <span className="rounded-lg bg-navy px-2.5 py-1 font-heading font-extrabold tracking-widest text-honey">
-                                                                            OTP: {order.delivery_otp}
-                                                                        </span>
+                                                                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-honey bg-honey/15 px-3.5 py-2.5 text-xs">
+                                                                        <div className="min-w-0 flex-1 space-y-1">
+                                                                            <div className="font-semibold text-navy">
+                                                                                Your order is on the delivery lorry! Share this OTP or let the sales rep scan the QR code, or click &ldquo;Mark as Received&rdquo;.
+                                                                            </div>
+                                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                                <span className="rounded-lg bg-navy px-2.5 py-1 font-heading font-extrabold tracking-widest text-honey">
+                                                                                    OTP: {order.delivery_otp}
+                                                                                </span>
+                                                                                {order.sales_rep_name && (
+                                                                                    <span className="text-[11px] font-medium text-navy/70">
+                                                                                        Driver / Rep: <strong>{order.sales_rep_name}</strong>
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                        </div>
+                                                                        {order.delivery_qr_svg && (
+                                                                            <div
+                                                                                className="shrink-0 rounded-lg border border-navy/15 bg-white p-1.5 text-center shadow-xs"
+                                                                                title={order.delivery_qr_payload || 'Delivery Verification QR'}
+                                                                            >
+                                                                                <div
+                                                                                    className="h-[78px] w-[78px] [&>svg]:h-full [&>svg]:w-full"
+                                                                                    dangerouslySetInnerHTML={{ __html: order.delivery_qr_svg }}
+                                                                                />
+                                                                                <div className="mt-0.5 text-[9px] font-extrabold uppercase tracking-wide text-navy/70">
+                                                                                    Scan QR
+                                                                                </div>
+                                                                            </div>
+                                                                        )}
                                                                     </div>
                                                                 )}
                                                         </div>

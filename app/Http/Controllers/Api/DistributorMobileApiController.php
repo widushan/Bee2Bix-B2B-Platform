@@ -223,7 +223,7 @@ class DistributorMobileApiController extends Controller
             return response()->json(['ok' => false, 'message' => 'Order must be accepted before marking ready.'], 422);
         }
 
-        app(InventoryService::class)->markOrderReady($order);
+        app(InventoryService::class)->markReadyForDelivery($order);
         $order->refresh()->load(['shop', 'salesRep', 'items']);
 
         return response()->json([
@@ -246,15 +246,16 @@ class DistributorMobileApiController extends Controller
             'sales_rep_id' => ['nullable', 'integer', 'exists:sales_reps,id'],
         ]);
 
+        $repId = null;
         if (filled($validated['sales_rep_id'] ?? null)) {
             $rep = SalesRep::where('distributor_id', $ctx['distributor']->id)->find($validated['sales_rep_id']);
             if (! $rep) {
                 return response()->json(['ok' => false, 'message' => 'Selected sales rep does not belong to your distributor.'], 422);
             }
-            $order->update(['sales_rep_id' => $rep->id]);
+            $repId = $rep->id;
         }
 
-        app(InventoryService::class)->markOrderOutForDelivery($order);
+        app(InventoryService::class)->dispatchOrder($order, $repId);
         $order->refresh()->load(['shop', 'salesRep', 'items']);
 
         return response()->json([
@@ -278,32 +279,56 @@ class DistributorMobileApiController extends Controller
         }
 
         $validated = $request->validate([
-            'otp' => [$ctx['is_owner'] ? 'nullable' : 'required', 'string', 'max:10'],
+            'otp' => [$ctx['is_owner'] ? 'nullable' : 'required', 'string', 'max:120'],
         ]);
 
-        $otp = trim((string) ($validated['otp'] ?? ''));
+        $otp = InventoryService::extractDeliveryOtp($validated['otp'] ?? '');
 
         if ($otp !== '' && filled($order->delivery_otp) && $otp !== $order->delivery_otp) {
             return response()->json([
                 'ok' => false,
-                'message' => 'Invalid delivery OTP. Please verify the 6-digit code with the shop owner.',
+                'message' => 'Invalid delivery OTP or QR code. Please verify with the shop owner.',
             ], 422);
         }
 
         if (! $ctx['is_owner'] && $otp !== $order->delivery_otp) {
             return response()->json([
                 'ok' => false,
-                'message' => 'Invalid delivery OTP.',
+                'message' => 'Invalid delivery OTP or QR code.',
             ], 422);
         }
 
-        app(InventoryService::class)->confirmDelivery($order);
+        app(InventoryService::class)->confirmDelivery($order, $otp !== '' ? $otp : null);
         $order->refresh()->load(['shop', 'salesRep', 'items']);
 
         return response()->json([
             'ok' => true,
             'message' => "Order {$order->order_number} delivered and synced to shop inventory.",
             'order' => $this->formatOrder($order, $ctx['is_owner']),
+        ]);
+    }
+
+    public function cancelOrder(Request $request, Order $order): JsonResponse
+    {
+        $ctx = $this->resolveContext($request, ownerOnly: true);
+        abort_unless($order->distributor_id === $ctx['distributor']->id, 403);
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        try {
+            app(InventoryService::class)->cancelOrder($order, $validated['reason'] ?? null);
+        } catch (RuntimeException $e) {
+            return response()->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        $order->refresh()->load(['shop', 'salesRep', 'items']);
+
+        return response()->json([
+            'ok' => true,
+            'message' => "Order {$order->order_number} cancelled successfully.",
+            'order' => $this->formatOrder($order, true),
         ]);
     }
 

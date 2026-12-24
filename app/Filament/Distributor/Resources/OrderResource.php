@@ -337,6 +337,7 @@ class OrderResource extends DistributorResourceBase
                 static::makeInvoiceAction(),
                 static::makeDispatchAction(),
                 static::makeDeliverAction(),
+                static::makeCancelAction(),
                 ViewAction::make()->color('gray'),
             ])
             ->emptyStateHeading('No orders yet')
@@ -437,9 +438,9 @@ class OrderResource extends DistributorResourceBase
             ->schema([
                 TextInput::make('otp')
                     ->label(fn (): string => DistributorContext::isSalesRep()
-                        ? 'Delivery OTP (Enter 6-digit code from Shop Owner)'
-                        : 'Delivery OTP (Leave blank for manual confirmation)')
-                    ->placeholder('Enter 6-digit OTP from shop owner')
+                        ? 'Delivery OTP or QR Scan (Enter 6-digit code or scan QR from Shop Owner)'
+                        : 'Delivery OTP / QR Scan (Leave blank for manual confirmation)')
+                    ->placeholder('Enter 6-digit OTP or scan delivery QR code')
                     ->required(fn (): bool => DistributorContext::isSalesRep()),
             ])
             ->action(function (Order $record, array $data): void {
@@ -454,6 +455,43 @@ class OrderResource extends DistributorResourceBase
                 } catch (RuntimeException $e) {
                     Notification::make()
                         ->title('OTP Verification Failed')
+                        ->body($e->getMessage())
+                        ->danger()
+                        ->send();
+                }
+            });
+    }
+
+    public static function makeCancelAction(): Action
+    {
+        return Action::make('cancelOrder')
+            ->label('Cancel')
+            ->icon('heroicon-o-x-circle')
+            ->color('danger')
+            ->requiresConfirmation()
+            ->modalHeading('Cancel Wholesale Order')
+            ->modalDescription('Cancelling an accepted/ready order will automatically restore FIFO warehouse stock and reverse any credit balance added to the shop.')
+            ->visible(fn (Order $record): bool => DistributorContext::isDistributorOwner()
+                && in_array($record->status, [Order::STATUS_PENDING, Order::STATUS_ACCEPTED, Order::STATUS_READY], true))
+            ->schema([
+                Textarea::make('reason')
+                    ->label('Cancellation Reason (Optional)')
+                    ->placeholder('e.g. Out of stock, duplicate order, or requested by shop')
+                    ->rows(2)
+                    ->maxLength(255),
+            ])
+            ->action(function (Order $record, array $data): void {
+                try {
+                    app(InventoryService::class)->cancelOrder($record, $data['reason'] ?? null);
+
+                    Notification::make()
+                        ->title('Order Cancelled')
+                        ->body("Order {$record->order_number} has been cancelled and stock/credit restored.")
+                        ->warning()
+                        ->send();
+                } catch (RuntimeException $e) {
+                    Notification::make()
+                        ->title('Cannot Cancel Order')
                         ->body($e->getMessage())
                         ->danger()
                         ->send();

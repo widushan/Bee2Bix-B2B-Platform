@@ -17,6 +17,7 @@ class ViewOrder extends ViewRecord
             OrderResource::makeInvoiceAction(),
             OrderResource::makeDispatchAction(),
             OrderResource::makeDeliverAction(),
+            OrderResource::makeCancelAction(),
         ];
     }
 }

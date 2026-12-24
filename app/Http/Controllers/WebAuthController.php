@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Api\AuthController as ApiAuthController;
 use App\Models\Distributor;
 use App\Models\Shop;
 use App\Models\User;
@@ -58,13 +59,9 @@ class WebAuthController extends Controller
         }
 
         if ($user->isDistributor()) {
-            $distributor = $user->distributor;
-            if ($distributor && $distributor->status !== Distributor::STATUS_ACTIVE) {
-                return $this->failedLoginResponse(
-                    $request,
-                    'Your distributor account is currently ' . $distributor->status . '. Please contact Bee2Bix administration.',
-                    403,
-                );
+            $blockReason = ApiAuthController::distributorAccessBlockReason($user->distributor);
+            if ($blockReason !== null) {
+                return $this->failedLoginResponse($request, $blockReason, 403);
             }
         }
 
@@ -78,12 +75,9 @@ class WebAuthController extends Controller
                 );
             }
 
-            if (! $rep->distributor || $rep->distributor->status !== Distributor::STATUS_ACTIVE) {
-                return $this->failedLoginResponse(
-                    $request,
-                    'Your distributor account is currently inactive. Please contact Bee2Bix administration.',
-                    403,
-                );
+            $blockReason = ApiAuthController::distributorAccessBlockReason($rep->distributor);
+            if ($blockReason !== null) {
+                return $this->failedLoginResponse($request, $blockReason, 403);
             }
         }
 

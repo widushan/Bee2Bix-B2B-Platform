@@ -368,6 +368,102 @@ class ShopPosController extends Controller
         ]);
     }
 
+    public function credits(Request $request): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+
+        return response()->json([
+            'ok' => true,
+            ...$this->buildCustomerCreditsPayload($user),
+        ]);
+    }
+
+    public function settleCredit(Request $request, ShopSale $sale): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+        abort_unless($sale->user_id === $user->id, 403);
+
+        if ($sale->payment_method !== ShopSale::METHOD_CREDIT || $sale->status !== ShopSale::STATUS_COMPLETED) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Only completed credit POS bills can be settled.',
+            ], 422);
+        }
+
+        $due = $sale->credit_balance_due;
+        if ($due <= 0.009) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'This credit bill is already fully settled.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'amount' => ['nullable', 'numeric', 'min:0.01'],
+            'payment_method' => ['required', Rule::in([
+                ShopSale::METHOD_CASH,
+                ShopSale::METHOD_CARD,
+                ShopSale::METHOD_BANK_TRANSFER,
+            ])],
+            'notes' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $payAmount = isset($validated['amount']) && $validated['amount'] !== ''
+            ? min($due, round((float) $validated['amount'], 2))
+            : $due;
+
+        $newPaid = round((float) $sale->credit_paid_amount + $payAmount, 2);
+        $isSettled = ($sale->total_amount - $newPaid) <= 0.009;
+
+        $noteAppend = 'Credit payment LKR ' . number_format($payAmount, 2) . ' (' . strtoupper(str_replace('_', ' ', $validated['payment_method'])) . ')'
+            . (filled($validated['notes'] ?? null) ? ': ' . trim((string) $validated['notes']) : '');
+
+        $sale->update([
+            'credit_paid_amount' => $newPaid,
+            'credit_settled_at' => $isSettled ? now() : $sale->credit_settled_at,
+            'credit_payment_method' => $validated['payment_method'],
+            'notes' => trim(implode(' | ', array_filter([$sale->notes, $noteAppend]))),
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'message' => $isSettled
+                ? "Credit bill {$sale->bill_number} marked as fully paid!"
+                : "Recorded LKR " . number_format($payAmount, 2) . " towards {$sale->bill_number}.",
+            'sale' => $this->formatSale($sale->fresh('items')),
+        ]);
+    }
+
+    private function buildCustomerCreditsPayload(User $user): array
+    {
+        $creditBills = ShopSale::where('user_id', $user->id)
+            ->where('payment_method', ShopSale::METHOD_CREDIT)
+            ->where('status', ShopSale::STATUS_COMPLETED)
+            ->orderByDesc('sold_at')
+            ->limit(100)
+            ->get();
+
+        $formatted = $creditBills->map(fn (ShopSale $s) => [
+            'id' => $s->id,
+            'bill_number' => $s->bill_number,
+            'customer_name' => $s->customer_name ?: 'Walk-in Customer',
+            'customer_phone' => $s->customer_phone,
+            'total_amount' => (float) $s->total_amount,
+            'credit_paid_amount' => (float) $s->credit_paid_amount,
+            'balance_due' => $s->credit_balance_due,
+            'credit_status' => $s->credit_status,
+            'credit_payment_method' => $s->credit_payment_method,
+            'sold_at_human' => $s->sold_at?->format('M d, Y h:i A'),
+            'settled_at_human' => $s->credit_settled_at?->format('M d, Y h:i A'),
+        ])->values();
+
+        return [
+            'total_receivable' => round((float) $formatted->sum('balance_due'), 2),
+            'unpaid_count' => $formatted->where('balance_due', '>', 0)->count(),
+            'bills' => $formatted->all(),
+        ];
+    }
+
     public function exportAccountsCsv(Request $request): StreamedResponse
     {
         $user = $this->ensureShopOwner($request);
@@ -630,6 +726,7 @@ class ShopPosController extends Controller
                 'notes' => $e->notes,
             ])->values()->all(),
             'ledger' => $sortedLedger,
+            'customer_credits' => $this->buildCustomerCreditsPayload($user),
         ];
     }
 }
