@@ -17,10 +17,12 @@ use App\Models\ShopStockBatch;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\InventoryService;
+use App\Support\ApiDocumentationSpec;
 use App\Support\QrCodeSvg;
 use Database\Seeders\UserSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 class DeveloperApiDocumentationAndRestApiTest extends TestCase
@@ -477,5 +479,35 @@ class DeveloperApiDocumentationAndRestApiTest extends TestCase
             'email' => 'audit-rep@bee2bix.lk',
             'password' => 'Rep@#2027',
         ])->assertStatus(403);
+    }
+
+    public function test_api_documentation_spec_matches_every_live_api_v1_route_one_to_one(): void
+    {
+        $liveRoutes = collect(Route::getRoutes()->getRoutes())
+            ->filter(fn ($route) => str_starts_with($route->uri(), 'api/v1/'))
+            ->flatMap(function ($route) {
+                $methods = array_values(array_diff($route->methods(), ['HEAD', 'OPTIONS']));
+                return collect($methods)->map(fn ($m) => strtoupper($m) . ' /' . $route->uri());
+            })
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+
+        $documentedRoutes = collect(ApiDocumentationSpec::groups())
+            ->flatMap(fn (array $g) => $g['sections'])
+            ->flatMap(fn (array $s) => $s['endpoints'])
+            ->map(fn (array $ep) => strtoupper($ep['method']) . ' ' . $ep['path'])
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+
+        $missingFromDocs = array_values(array_diff($liveRoutes, $documentedRoutes));
+        $phantomInDocs = array_values(array_diff($documentedRoutes, $liveRoutes));
+
+        $this->assertSame([], $missingFromDocs, 'Live /api/v1 routes missing from ApiDocumentationSpec: ' . implode(', ', $missingFromDocs));
+        $this->assertSame([], $phantomInDocs, 'Documented routes in ApiDocumentationSpec that do not exist in routes/api.php: ' . implode(', ', $phantomInDocs));
+        $this->assertGreaterThanOrEqual(45, count($documentedRoutes));
     }
 }

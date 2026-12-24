@@ -97,6 +97,7 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
         // 2. Distributor & Sales Rep Mobile App API
         Route::prefix('distributor')->name('distributor.')->group(function (): void {
             Route::get('/dashboard', [DistributorMobileApiController::class, 'dashboard'])->name('dashboard');
+            Route::get('/orders-pulse', [DistributorMobileApiController::class, 'pendingOrdersPulse'])->name('orders-pulse');
             Route::get('/stock', [DistributorMobileApiController::class, 'stock'])->name('stock');
 
             Route::get('/orders', [DistributorMobileApiController::class, 'orders'])->name('orders.index');

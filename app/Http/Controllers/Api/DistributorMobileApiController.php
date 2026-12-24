@@ -108,6 +108,29 @@ class DistributorMobileApiController extends Controller
         ]);
     }
 
+    public function pendingOrdersPulse(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveContext($request, ownerOnly: true);
+        $distributorId = $ctx['distributor']->id;
+
+        $pendingQuery = Order::where('distributor_id', $distributorId)
+            ->where('status', Order::STATUS_PENDING);
+
+        $latest = (clone $pendingQuery)->with('shop')->latest('id')->first();
+
+        return response()->json([
+            'ok' => true,
+            'pending_count' => (clone $pendingQuery)->count(),
+            'latest_order' => $latest ? [
+                'id' => $latest->id,
+                'order_number' => $latest->order_number,
+                'shop_name' => $latest->shop?->shop_name ?? 'Retail Shop',
+                'total_amount' => (float) $latest->total_amount,
+                'payment_method' => $latest->payment_method,
+            ] : null,
+        ]);
+    }
+
     public function stock(Request $request): JsonResponse
     {
         $ctx = $this->resolveContext($request);
