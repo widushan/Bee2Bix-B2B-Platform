@@ -602,6 +602,17 @@ class ShopPortalController extends Controller
 
         abort_unless(in_array($order->shop_id, $shopIds, true), 403);
 
+        if ($order->status === Order::STATUS_DELIVERED) {
+            $order->load(['distributor', 'salesRep', 'items']);
+
+            return response()->json([
+                'ok' => true,
+                'already_delivered' => true,
+                'message' => "Order {$order->order_number} was already confirmed as delivered and synced to your stock!",
+                'order' => $this->formatOrder($order),
+            ]);
+        }
+
         if (! in_array($order->status, [Order::STATUS_OUT_FOR_DELIVERY, Order::STATUS_READY], true)) {
             return response()->json([
                 'ok' => false,

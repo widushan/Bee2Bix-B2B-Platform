@@ -593,6 +593,8 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
         let pendingSoundOnClick = false;
         let titleFlashTimer: number | null = null;
         let flashToggle = false;
+        let hasPolledOnce = false;
+        let prevActiveIds: number[] = [];
         const baseDocTitle = document.title.replace(/^🚚 \(\d+\) Delivery Today! — /, '');
         const storageKey = 'bee2bix_shop_seen_delivery_ids';
 
@@ -682,6 +684,9 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                     : [];
                 const seen = readSeenIds();
                 const unseen = ids.filter((id) => !seen.includes(id));
+                const completedIds = hasPolledOnce
+                    ? prevActiveIds.filter((id) => !ids.includes(id))
+                    : [];
 
                 if (unseen.length > 0 && data.latest_delivery) {
                     writeSeenIds(Array.from(new Set([...seen, ...ids])));
@@ -698,7 +703,24 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                     if (activeTab === 'orders') {
                         loadOrders(orderStatusFilter);
                     }
+                } else if (completedIds.length > 0) {
+                    // Sales Rep or Distributor confirmed delivery — auto-dismiss stale banner & sync stock
+                    setDeliveryAlert((prev) =>
+                        prev && (ids.length === 0 || completedIds.includes(prev.id)) ? null : prev,
+                    );
+                    if (ids.length === 0) {
+                        stopTitleFlash();
+                    }
+                    showToast('success', 'Delivery confirmed! Your shelf stock has been updated.');
+                    loadOverview();
+                    loadStock();
+                    if (activeTab === 'orders') {
+                        loadOrders(orderStatusFilter);
+                    }
                 }
+
+                prevActiveIds = ids;
+                hasPolledOnce = true;
             } catch {
                 // Silent retry on transient network error
             }
@@ -714,7 +736,7 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
             window.removeEventListener('pointerdown', unlockAndReplay);
             window.removeEventListener('focus', stopTitleFlash);
         };
-    }, [playDeliveryChime, requestDesktopNotifPermission, loadOverview, loadOrders, activeTab, orderStatusFilter]);
+    }, [playDeliveryChime, requestDesktopNotifPermission, loadOverview, loadStock, loadOrders, activeTab, orderStatusFilter]);
 
     useEffect(() => {
         if (activeTab === 'returns' && retDistributorId) {
@@ -1046,12 +1068,20 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
             const { data } = await axios.post(`/shop/api/orders/${orderId}/confirm-received`);
             if (data?.ok) {
                 showToast('success', data.message || 'Order marked as received!');
-                await loadOverview();
-                if (activeTab === 'orders') {
-                    await loadOrders(orderStatusFilter);
-                }
+                setDeliveryAlert((prev) => (prev && prev.id === orderId ? null : prev));
+                await Promise.all([
+                    loadOverview(),
+                    loadStock(),
+                    activeTab === 'orders' ? loadOrders(orderStatusFilter) : Promise.resolve(),
+                ]);
             }
         } catch (error) {
+            // Even if already confirmed by Sales Rep moments earlier, sync UI cleanly
+            await Promise.all([
+                loadOverview(),
+                loadStock(),
+                activeTab === 'orders' ? loadOrders(orderStatusFilter) : Promise.resolve(),
+            ]);
             if (axios.isAxiosError(error)) {
                 showToast('error', error.response?.data?.message || 'Could not confirm receipt.');
             }
