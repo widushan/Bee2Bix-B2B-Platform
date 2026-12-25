@@ -109,6 +109,7 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
             Route::post('/orders/{order}/cancel', [DistributorMobileApiController::class, 'cancelOrder'])->name('orders.cancel');
 
             Route::get('/shop-payments', [DistributorMobileApiController::class, 'shopPayments'])->name('shop-payments.index');
+            Route::post('/shop-payments', [DistributorMobileApiController::class, 'storeShopPayment'])->name('shop-payments.store');
             Route::post('/shop-payments/{payment}/approve', [DistributorMobileApiController::class, 'approvePayment'])->name('shop-payments.approve');
             Route::post('/shop-payments/{payment}/reject', [DistributorMobileApiController::class, 'rejectPayment'])->name('shop-payments.reject');
 

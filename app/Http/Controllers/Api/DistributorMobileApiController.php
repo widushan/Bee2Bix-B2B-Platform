@@ -12,9 +12,11 @@ use App\Models\Shop;
 use App\Models\ShopPayment;
 use App\Models\User;
 use App\Services\InventoryService;
+use App\Support\MediaStorage;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Carbon;
 use RuntimeException;
 
 class DistributorMobileApiController extends Controller
@@ -48,7 +50,59 @@ class DistributorMobileApiController extends Controller
 
     private function publicUrl(?string $path): ?string
     {
-        return \App\Support\MediaStorage::url($path);
+        return MediaStorage::url($path);
+    }
+
+    private function applyPeriodFilter(Builder $query, Request $request, string $column): void
+    {
+        $period = strtolower(trim((string) $request->query('period', 'all')));
+
+        if ($period === '' || $period === 'all') {
+            return;
+        }
+
+        if ($period === 'today') {
+            $query->whereDate($column, today());
+
+            return;
+        }
+
+        if ($period === 'week') {
+            $query->whereDate($column, '>=', now()->startOfWeek()->toDateString())
+                ->whereDate($column, '<=', today()->toDateString());
+
+            return;
+        }
+
+        if ($period === 'month') {
+            $query->whereYear($column, now()->year)
+                ->whereMonth($column, now()->month);
+
+            return;
+        }
+
+        if ($period === 'year') {
+            $query->whereYear($column, now()->year);
+
+            return;
+        }
+
+        if ($period === 'custom') {
+            $from = $request->query('from');
+            $to = $request->query('to');
+            if (filled($from)) {
+                try {
+                    $query->whereDate($column, '>=', Carbon::parse((string) $from)->toDateString());
+                } catch (\Throwable) {
+                }
+            }
+            if (filled($to)) {
+                try {
+                    $query->whereDate($column, '<=', Carbon::parse((string) $to)->toDateString());
+                } catch (\Throwable) {
+                }
+            }
+        }
     }
 
     public function dashboard(Request $request): JsonResponse
@@ -152,6 +206,8 @@ class DistributorMobileApiController extends Controller
                 'category' => $p->category?->name,
                 'brand' => $p->brand?->name,
                 'size' => $p->size_with_dimension,
+                'image_url' => $this->publicUrl($p->primary_image),
+                'description' => $p->description,
                 'stock_quantity' => (float) $p->stock_quantity,
                 'reorder_level' => (float) $p->reorder_level,
                 'is_low_stock' => (float) $p->stock_quantity <= (float) $p->reorder_level,
@@ -175,7 +231,7 @@ class DistributorMobileApiController extends Controller
         $status = $request->query('status');
 
         $query = Order::where('distributor_id', $ctx['distributor']->id)
-            ->with(['shop', 'salesRep', 'items'])
+            ->with(['shop', 'salesRep', 'distributor', 'items.product.measurement'])
             ->when(filled($status), fn ($q) => $q->where('status', $status))
             ->latest();
 
@@ -183,7 +239,10 @@ class DistributorMobileApiController extends Controller
             $query->where('sales_rep_id', $ctx['sales_rep']?->id ?? 0);
         }
 
-        $orders = $query->limit(100)->get()->map(fn (Order $o) => $this->formatOrder($o, $ctx['is_owner']))->values();
+        $dateCol = $status === Order::STATUS_DELIVERED ? 'delivered_at' : 'created_at';
+        $this->applyPeriodFilter($query, $request, $dateCol);
+
+        $orders = $query->limit(250)->get()->map(fn (Order $o) => $this->formatOrder($o, $ctx['is_owner']))->values();
 
         return response()->json([
             'ok' => true,
@@ -200,7 +259,7 @@ class DistributorMobileApiController extends Controller
             abort_unless($order->sales_rep_id === ($ctx['sales_rep']?->id ?? 0), 403);
         }
 
-        $order->load(['shop', 'salesRep', 'items']);
+        $order->load(['shop', 'salesRep', 'distributor', 'items.product.measurement']);
 
         return response()->json([
             'ok' => true,
@@ -355,11 +414,15 @@ class DistributorMobileApiController extends Controller
         $ctx = $this->resolveContext($request);
         $status = $request->query('status');
 
-        $payments = ShopPayment::where('distributor_id', $ctx['distributor']->id)
+        $query = ShopPayment::where('distributor_id', $ctx['distributor']->id)
             ->with(['shop', 'order'])
             ->when(filled($status), fn ($q) => $q->where('status', $status))
-            ->latest()
-            ->limit(100)
+            ->latest();
+
+        $this->applyPeriodFilter($query, $request, 'payment_date');
+
+        $payments = $query
+            ->limit(250)
             ->get()
             ->map(fn (ShopPayment $p) => [
                 'id' => $p->id,
@@ -380,6 +443,87 @@ class DistributorMobileApiController extends Controller
             'ok' => true,
             'payments' => $payments,
         ]);
+    }
+
+    public function storeShopPayment(Request $request): JsonResponse
+    {
+        $ctx = $this->resolveContext($request);
+
+        $validated = $request->validate([
+            'shop_id' => ['required', 'integer', 'exists:shops,id'],
+            'order_id' => ['nullable', 'integer', 'exists:orders,id'],
+            'amount' => ['required', 'numeric', 'min:1'],
+            'payment_method' => ['required', 'in:bank_transfer,cash,cheque'],
+            'payment_date' => ['nullable', 'date'],
+            'payment_reference' => ['nullable', 'string', 'max:100'],
+            'bank_slip' => ['nullable', 'image', 'max:2048'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $shop = Shop::where('distributor_id', $ctx['distributor']->id)
+            ->find($validated['shop_id']);
+
+        if (! $shop) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Selected retail shop does not belong to your distributor.',
+            ], 422);
+        }
+
+        $orderId = null;
+        if (filled($validated['order_id'] ?? null)) {
+            $order = Order::where('distributor_id', $ctx['distributor']->id)
+                ->where('shop_id', $shop->id)
+                ->find($validated['order_id']);
+            if (! $order) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Selected order does not match this shop.',
+                ], 422);
+            }
+            $orderId = $order->id;
+        }
+
+        $slipPath = null;
+        if ($request->hasFile('bank_slip')) {
+            $slipPath = $request->file('bank_slip')->store('bank-slips', MediaStorage::disk());
+        }
+
+        $payment = ShopPayment::create([
+            'distributor_id' => $ctx['distributor']->id,
+            'shop_id' => $shop->id,
+            'order_id' => $orderId,
+            'payment_reference' => filled($validated['payment_reference'] ?? null)
+                ? trim((string) $validated['payment_reference'])
+                : null,
+            'amount' => round((float) $validated['amount'], 2),
+            'payment_method' => $validated['payment_method'],
+            'payment_date' => $validated['payment_date'] ?? now()->toDateString(),
+            'bank_slip' => $slipPath,
+            'status' => ShopPayment::STATUS_PENDING,
+            'notes' => $validated['notes'] ?? null,
+        ]);
+
+        app(InventoryService::class)->approveShopPayment($payment, $ctx['user']);
+        $payment->refresh()->load(['shop', 'order']);
+
+        return response()->json([
+            'ok' => true,
+            'message' => "Payment {$payment->payment_reference} recorded and credited to {$shop->shop_name}.",
+            'payment' => [
+                'id' => $payment->id,
+                'payment_reference' => $payment->payment_reference,
+                'shop_id' => $payment->shop_id,
+                'shop_name' => $payment->shop?->shop_name,
+                'order_number' => $payment->order?->order_number,
+                'amount' => (float) $payment->amount,
+                'payment_method' => $payment->payment_method,
+                'payment_date' => $payment->payment_date?->toDateString(),
+                'bank_slip_url' => $this->publicUrl($payment->bank_slip),
+                'status' => $payment->status,
+                'notes' => $payment->notes,
+            ],
+        ], 201);
     }
 
     public function approvePayment(Request $request, ShopPayment $payment): JsonResponse
@@ -430,7 +574,7 @@ class DistributorMobileApiController extends Controller
 
     public function shops(Request $request): JsonResponse
     {
-        $ctx = $this->resolveContext($request, ownerOnly: true);
+        $ctx = $this->resolveContext($request);
 
         $shops = Shop::where('distributor_id', $ctx['distributor']->id)
             ->orderBy('shop_name')
@@ -480,13 +624,23 @@ class DistributorMobileApiController extends Controller
 
     private function formatOrder(Order $order, bool $includeOtp): array
     {
+        $dist = $order->distributor;
+
         return [
             'id' => $order->id,
             'order_number' => $order->order_number,
             'invoice_number' => $order->invoice_number,
+            'distributor_name' => $dist?->business_name,
+            'distributor_logo' => $this->publicUrl($dist?->business_logo),
+            'distributor_industry' => $dist?->industry_type,
+            'distributor_address' => $dist?->location,
+            'distributor_phone' => $dist?->contact_number,
+            'distributor_email' => $dist?->email,
             'shop_id' => $order->shop_id,
             'shop_name' => $order->shop?->shop_name,
+            'shop_owner_name' => $order->shop?->owner_name,
             'shop_contact' => $order->shop?->contact_no,
+            'shop_email' => $order->shop?->email,
             'shop_location' => $order->shop?->location,
             'sales_rep_id' => $order->sales_rep_id,
             'sales_rep_name' => $order->salesRep?->name,
@@ -504,6 +658,9 @@ class DistributorMobileApiController extends Controller
                 'id' => $i->id,
                 'product_id' => $i->product_id,
                 'product_name' => $i->product_name,
+                'product_code' => $i->product?->product_code,
+                'barcode' => $i->product?->barcode,
+                'size' => $i->product?->size_with_dimension,
                 'quantity' => (float) $i->quantity,
                 'unit_price' => (float) $i->unit_price,
                 'discount_percentage' => (float) $i->discount_percentage,

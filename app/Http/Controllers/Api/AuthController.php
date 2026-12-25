@@ -175,6 +175,7 @@ class AuthController extends Controller
             'distributor_id' => $distributor?->id,
             'distributor_name' => $distributor?->business_name,
             'sales_rep_id' => $user->isSalesRep() ? $user->salesRep?->id : null,
+            'sales_rep_id_no' => $user->isSalesRep() ? $user->salesRep?->id_no : null,
         ];
     }
 }
