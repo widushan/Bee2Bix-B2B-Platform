@@ -70,6 +70,7 @@ class DistributorMobileApiController extends Controller
                 'summary' => [
                     'out_for_delivery' => (clone $base)->where('status', Order::STATUS_OUT_FOR_DELIVERY)->count(),
                     'delivered_today' => (clone $base)->where('status', Order::STATUS_DELIVERED)->whereDate('delivered_at', today())->count(),
+                    'total_delivered' => (clone $base)->where('status', Order::STATUS_DELIVERED)->count(),
                     'pending_payments' => ShopPayment::where('distributor_id', $distributor->id)->where('status', ShopPayment::STATUS_PENDING)->count(),
                     'in_stock_products' => Product::where('distributor_id', $distributor->id)->where('stock_quantity', '>', 0)->count(),
                 ],
