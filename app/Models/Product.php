@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToDistributor;
+use App\Services\ShopInventoryService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -10,6 +11,22 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Product extends Model
 {
     use BelongsToDistributor;
+
+    protected static function booted(): void
+    {
+        static::updated(function (Product $product): void {
+            if (! $product->wasChanged('barcode')) {
+                return;
+            }
+
+            $oldBarcode = $product->getOriginal('barcode');
+
+            app(ShopInventoryService::class)->syncDistributorProductBarcode(
+                $product,
+                is_string($oldBarcode) ? $oldBarcode : null,
+            );
+        });
+    }
 
     protected $fillable = [
         'distributor_id',

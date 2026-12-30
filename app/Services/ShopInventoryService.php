@@ -100,10 +100,79 @@ class ShopInventoryService
                 if (! $shopProduct->image && $item->product && is_array($item->product->images) && filled($item->product->images[0] ?? null)) {
                     $updates['image'] = $item->product->images[0];
                 }
+                if (blank($shopProduct->barcode) && filled($item->product?->barcode)) {
+                    $candidateBarcode = trim((string) $item->product->barcode);
+                    $taken = ShopProduct::where('user_id', $shopProduct->user_id)
+                        ->where('id', '!=', $shopProduct->id)
+                        ->where('barcode', $candidateBarcode)
+                        ->exists();
+                    if (! $taken) {
+                        $updates['barcode'] = $candidateBarcode;
+                    }
+                }
                 $shopProduct->update($updates);
                 $shopProduct->syncStockFromBatches();
             }
         });
+    }
+
+    /**
+     * Propagate a Distributor Product barcode update to all linked Shop Products
+     * across connected retail shops without violating per-shop unique barcode constraints.
+     */
+    public function syncDistributorProductBarcode(Product $product, ?string $oldBarcode = null): int
+    {
+        $newBarcode = filled($product->barcode) ? trim((string) $product->barcode) : null;
+        $oldTrimmed = filled($oldBarcode) ? trim((string) $oldBarcode) : null;
+
+        if ($newBarcode === $oldTrimmed) {
+            return 0;
+        }
+
+        $links = ShopProductLink::query()
+            ->where('distributor_product_id', $product->id)
+            ->with(['shopProduct' => fn ($q) => $q->withCount('links')])
+            ->get();
+
+        $updatedCount = 0;
+
+        foreach ($links as $link) {
+            $shopProduct = $link->shopProduct;
+            if (! $shopProduct) {
+                continue;
+            }
+
+            $currentBarcode = filled($shopProduct->barcode) ? trim((string) $shopProduct->barcode) : null;
+            if ($currentBarcode === $newBarcode) {
+                continue;
+            }
+
+            // Update if shop product still has the old distributor barcode, is blank,
+            // or is linked exclusively to this single distributor product.
+            $shouldUpdate = $currentBarcode === $oldTrimmed
+                || $currentBarcode === null
+                || (int) $shopProduct->links_count <= 1;
+
+            if (! $shouldUpdate) {
+                continue;
+            }
+
+            if ($newBarcode !== null) {
+                $collision = ShopProduct::where('user_id', $shopProduct->user_id)
+                    ->where('id', '!=', $shopProduct->id)
+                    ->where('barcode', $newBarcode)
+                    ->exists();
+
+                if ($collision) {
+                    continue;
+                }
+            }
+
+            $shopProduct->update(['barcode' => $newBarcode]);
+            $updatedCount++;
+        }
+
+        return $updatedCount;
     }
 
     /**
