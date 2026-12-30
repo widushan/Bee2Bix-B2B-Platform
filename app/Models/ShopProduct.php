@@ -2,12 +2,22 @@
 
 namespace App\Models;
 
+use App\Support\BarcodeNormalizer;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ShopProduct extends Model
 {
+    protected static function booted(): void
+    {
+        static::saving(function (ShopProduct $shopProduct): void {
+            if ($shopProduct->isDirty('barcode')) {
+                $shopProduct->barcode = BarcodeNormalizer::clean($shopProduct->barcode);
+            }
+        });
+    }
+
     protected $fillable = [
         'user_id',
         'barcode',

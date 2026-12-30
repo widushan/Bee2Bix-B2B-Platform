@@ -54,8 +54,19 @@ class ProductResource extends DistributorResourceBase
                         TextInput::make('barcode')
                             ->label('Barcode')
                             ->maxLength(80)
-                            ->placeholder('e.g., 4791000012345')
+                            ->placeholder('Scan or type e.g., 4791000012345')
+                            ->extraInputAttributes([
+                                'autocomplete' => 'off',
+                                'x-on:keydown.enter.prevent' => '$el.blur()',
+                            ])
+                            ->dehydrateStateUsing(fn (?string $state): ?string => \App\Support\BarcodeNormalizer::clean($state))
                             ->live(onBlur: true)
+                            ->afterStateUpdated(function (?string $state, Set $set): void {
+                                $clean = \App\Support\BarcodeNormalizer::clean($state);
+                                if ($clean !== $state) {
+                                    $set('barcode', $clean);
+                                }
+                            })
                             ->required(fn (Get $get): bool => blank($get('product_code')))
                             ->validationMessages([
                                 'required' => 'Either Barcode or Product Code must be provided.',

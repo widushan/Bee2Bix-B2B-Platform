@@ -99,6 +99,10 @@ class PurchaseOrderResource extends DistributorResourceBase
                                 TextInput::make('barcode')
                                     ->label('Barcode (Optional)')
                                     ->placeholder('Scan or type barcode')
+                                    ->extraInputAttributes([
+                                        'autocomplete' => 'off',
+                                        'x-on:keydown.enter.prevent' => '$el.blur()',
+                                    ])
                                     ->live(onBlur: true)
                                     ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByBarcode($state, $set))
                                     ->columnSpan(2),

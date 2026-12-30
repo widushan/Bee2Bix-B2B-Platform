@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToDistributor;
 use App\Services\ShopInventoryService;
+use App\Support\BarcodeNormalizer;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -14,6 +15,12 @@ class Product extends Model
 
     protected static function booted(): void
     {
+        static::saving(function (Product $product): void {
+            if ($product->isDirty('barcode')) {
+                $product->barcode = BarcodeNormalizer::clean($product->barcode);
+            }
+        });
+
         static::updated(function (Product $product): void {
             if (! $product->wasChanged('barcode')) {
                 return;

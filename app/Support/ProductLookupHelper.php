@@ -9,14 +9,17 @@ final class ProductLookupHelper
 {
     public static function fillByBarcode(?string $barcode, Set $set): void
     {
-        $code = trim((string) $barcode);
-        if ($code === '') {
+        $clean = BarcodeNormalizer::clean($barcode);
+        if ($clean === null) {
             return;
         }
 
+        $set('barcode', $clean);
+
+        $candidates = BarcodeNormalizer::candidates($clean);
         $product = Product::forCurrentDistributor()
             ->with('measurement')
-            ->where('barcode', $code)
+            ->whereIn('barcode', $candidates)
             ->first();
 
         if ($product) {

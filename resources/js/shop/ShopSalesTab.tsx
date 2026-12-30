@@ -18,6 +18,7 @@ import {
     formatLkr,
     formatQty,
 } from './types';
+import { cleanBarcode } from './barcodeUtils';
 
 interface ShopSalesTabProps {
     loading: boolean;
@@ -60,14 +61,14 @@ export function ShopSalesTab({
         });
     };
 
-    const handleBarcodeLookup = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!scanBillNo.trim() || lookingUp) return;
+    const runBillLookup = async (rawValue: string) => {
+        const cleaned = cleanBarcode(rawValue);
+        if (!cleaned || lookingUp) return;
 
         setLookingUp(true);
         try {
             const { data } = await axios.get('/shop/api/pos/sales/lookup', {
-                params: { bill_number: scanBillNo.trim() },
+                params: { bill_number: cleaned },
             });
             if (data?.ok && data.sale) {
                 setActiveSale(data.sale);
@@ -83,6 +84,11 @@ export function ShopSalesTab({
         } finally {
             setLookingUp(false);
         }
+    };
+
+    const handleBarcodeLookup = async (e: React.FormEvent) => {
+        e.preventDefault();
+        await runBillLookup(scanBillNo);
     };
 
     const openBillDetails = async (sale: PosSaleRecord) => {
@@ -212,8 +218,23 @@ export function ShopSalesTab({
                 </div>
                 <input
                     type="text"
+                    autoComplete="off"
                     value={scanBillNo}
-                    onChange={(e) => setScanBillNo(e.target.value)}
+                    onChange={(e) => {
+                        const val = e.target.value;
+                        setScanBillNo(val);
+                        const cleaned = cleanBarcode(val);
+                        // Auto-lookup for No-Enter scanners scanning a complete POS bill barcode (POS-YYMMDD-0001)
+                        if (/^POS-\d{6}-\d{4,}$/i.test(cleaned)) {
+                            void runBillLookup(cleaned);
+                        }
+                    }}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Tab' && cleanBarcode(scanBillNo)) {
+                            e.preventDefault();
+                            void runBillLookup(scanBillNo);
+                        }
+                    }}
                     placeholder="Scan printed bill barcode or enter Bill No (e.g. POS-261223-0001)..."
                     className="flex-1 min-w-[220px] rounded-xl border border-navy/15 bg-white px-3.5 py-2 font-mono text-xs font-bold text-navy outline-none focus:border-navy"
                 />

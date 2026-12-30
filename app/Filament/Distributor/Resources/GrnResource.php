@@ -155,7 +155,11 @@ class GrnResource extends DistributorResourceBase
 
                 TextInput::make('barcode')
                     ->label('Barcode')
-                    ->placeholder('Barcode')
+                    ->placeholder('Scan or type barcode')
+                    ->extraInputAttributes([
+                        'autocomplete' => 'off',
+                        'x-on:keydown.enter.prevent' => '$el.blur()',
+                    ])
                     ->live(onBlur: true)
                     ->afterStateUpdated(fn (?string $state, Set $set) => ProductLookupHelper::fillByBarcode($state, $set))
                     ->columnSpan(3),

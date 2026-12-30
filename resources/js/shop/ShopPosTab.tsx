@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import {
     Barcode,
@@ -15,6 +15,11 @@ import {
     User,
     X,
 } from 'lucide-react';
+import {
+    cleanBarcode,
+    matchesBarcode,
+    playPosScanBeep,
+} from './barcodeUtils';
 import {
     PosProduct,
     PosSaleRecord,
@@ -63,6 +68,7 @@ export function ShopPosTab({
     showToast,
 }: ShopPosTabProps) {
     const searchRef = useRef<HTMLInputElement>(null);
+    const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
     const [query, setQuery] = useState('');
     const [lines, setLines] = useState<BillLine[]>([]);
 
@@ -78,12 +84,14 @@ export function ShopPosTab({
 
     const filteredProducts = useMemo(() => {
         const q = query.trim().toLowerCase();
+        const cleanedQ = cleanBarcode(query);
         if (!q) return products;
         return products.filter(
             (p) =>
                 p.name.toLowerCase().includes(q) ||
                 (p.product_code || '').toLowerCase().includes(q) ||
                 (p.barcode || '').toLowerCase().includes(q) ||
+                (cleanedQ.length >= 4 && matchesBarcode(p.barcode, cleanedQ)) ||
                 (p.brand_name || '').toLowerCase().includes(q)
         );
     }, [products, query]);
@@ -173,32 +181,162 @@ export function ShopPosTab({
         ]);
     };
 
+    const processScannedCode = useCallback(
+        (rawInput: string, allowSinglePartial = false): boolean => {
+            const cleaned = cleanBarcode(rawInput);
+            if (!cleaned) return false;
+
+            const now = Date.now();
+            // Guard against hardware scanner double-firing the exact same barcode within 450ms
+            if (
+                lastScanRef.current.code === cleaned.toLowerCase() &&
+                now - lastScanRef.current.at < 450
+            ) {
+                setQuery('');
+                return true;
+            }
+
+            const qLower = cleaned.toLowerCase();
+
+            // Priority 1: Universal barcode match (handles spaces, AIM prefixes, GS1-128, UPC-A <-> EAN-13)
+            // or exact Shop Product Code match (e.g. SHP-0001)
+            const exact = products.find(
+                (p) =>
+                    matchesBarcode(p.barcode, cleaned) ||
+                    (p.product_code && p.product_code.trim().toLowerCase() === qLower)
+            );
+
+            if (exact) {
+                lastScanRef.current = { code: qLower, at: now };
+                addProductToBill(exact);
+                playPosScanBeep(true);
+                setQuery('');
+                searchRef.current?.focus();
+                return true;
+            }
+
+            // Priority 2: On explicit Enter/Tab, if only 1 filtered product matches, add it directly
+            if (allowSinglePartial) {
+                const rawLower = rawInput.trim().toLowerCase();
+                const partial = products.filter(
+                    (p) =>
+                        p.name.toLowerCase().includes(rawLower) ||
+                        (p.product_code || '').toLowerCase().includes(rawLower) ||
+                        (p.barcode || '').toLowerCase().includes(rawLower) ||
+                        (p.brand_name || '').toLowerCase().includes(rawLower)
+                );
+                if (partial.length === 1) {
+                    lastScanRef.current = { code: qLower, at: now };
+                    addProductToBill(partial[0]);
+                    playPosScanBeep(true);
+                    setQuery('');
+                    searchRef.current?.focus();
+                    return true;
+                }
+                playPosScanBeep(false);
+                showToast('error', `No product matched barcode "${cleaned}".`);
+            }
+
+            return false;
+        },
+        [products, lines]
+    );
+
     const handleScanEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (e.key !== 'Enter') return;
+        // Support BOTH Enter-suffix AND Tab-suffix USB/Bluetooth barcode scanners
+        if (e.key !== 'Enter' && e.key !== 'Tab') return;
+        const cleaned = cleanBarcode(query);
+        if (!cleaned) return;
         e.preventDefault();
-
-        const q = query.trim().toLowerCase();
-        if (!q) return;
-
-        // Priority 1: Exact barcode or shop product code match (for barcode scanners)
-        const exact = products.find(
-            (p) =>
-                (p.barcode && p.barcode.toLowerCase() === q) ||
-                (p.product_code && p.product_code.toLowerCase() === q)
-        );
-
-        if (exact) {
-            addProductToBill(exact);
-            setQuery('');
-            return;
-        }
-
-        // Priority 2: If only 1 filtered result, add it directly
-        if (filteredProducts.length === 1) {
-            addProductToBill(filteredProducts[0]);
-            setQuery('');
-        }
+        processScannedCode(query, e.key === 'Enter');
     };
+
+    // Support NO-ENTER scanners: if user/scanner inputs an exact product barcode (>= 6 chars)
+    // without sending Enter/Tab, auto-add after a brief 180ms settle pause.
+    useEffect(() => {
+        const cleaned = cleanBarcode(query);
+        if (cleaned.length < 6) return;
+
+        const exactBarcodeMatch = products.find((p) => matchesBarcode(p.barcode, cleaned));
+        if (!exactBarcodeMatch) return;
+
+        const timer = window.setTimeout(() => {
+            processScannedCode(query, false);
+        }, 180);
+
+        return () => window.clearTimeout(timer);
+    }, [query, products, processScannedCode]);
+
+    // Global Hands-Free Keyboard-Wedge Scanner Listener:
+    // Captures rapid scanner bursts (< 65ms/char) even when focus isn't inside the search bar!
+    useEffect(() => {
+        let buffer = '';
+        let lastKeyTime = 0;
+        let flushTimer: number | null = null;
+
+        const flushBuffer = () => {
+            if (flushTimer !== null) {
+                window.clearTimeout(flushTimer);
+                flushTimer = null;
+            }
+            const raw = buffer;
+            buffer = '';
+            if (cleanBarcode(raw).length >= 6) {
+                processScannedCode(raw, false);
+            }
+        };
+
+        const onWindowKeyDown = (e: KeyboardEvent) => {
+            if (completedSale) return;
+            const target = e.target as HTMLElement | null;
+            const tag = target?.tagName?.toLowerCase();
+            // Do not hijack typing inside any active form input, textarea, or select
+            if (
+                tag === 'input' ||
+                tag === 'textarea' ||
+                tag === 'select' ||
+                target?.isContentEditable
+            ) {
+                return;
+            }
+            if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+            const now = Date.now();
+            if (e.key === 'Enter' || e.key === 'Tab') {
+                if (buffer.length >= 6) {
+                    e.preventDefault();
+                    flushBuffer();
+                } else {
+                    buffer = '';
+                }
+                return;
+            }
+
+            if (e.key.length === 1) {
+                if (now - lastKeyTime > 85) {
+                    buffer = '';
+                }
+                buffer += e.key;
+                lastKeyTime = now;
+
+                if (flushTimer !== null) window.clearTimeout(flushTimer);
+                // Handles no-enter scanners firing outside the search box
+                flushTimer = window.setTimeout(() => {
+                    if (buffer.length >= 8) {
+                        flushBuffer();
+                    } else {
+                        buffer = '';
+                    }
+                }, 140);
+            }
+        };
+
+        window.addEventListener('keydown', onWindowKeyDown);
+        return () => {
+            window.removeEventListener('keydown', onWindowKeyDown);
+            if (flushTimer !== null) window.clearTimeout(flushTimer);
+        };
+    }, [completedSale, processScannedCode]);
 
     const updateLine = (
         lineKey: string,
@@ -376,10 +514,11 @@ export function ShopPosTab({
                             <input
                                 ref={searchRef}
                                 type="text"
+                                autoComplete="off"
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
                                 onKeyDown={handleScanEnter}
-                                placeholder="Scan Barcode, type Shop Code (e.g. SHP-0001), or search Product Name... (Press Enter to add)"
+                                placeholder="Scan any barcode (Auto-Enter or No-Enter), type SHP-0001, or search product..."
                                 className="w-full bg-transparent py-1 text-sm font-medium text-navy outline-none placeholder:text-navy/45"
                             />
                             {query && (

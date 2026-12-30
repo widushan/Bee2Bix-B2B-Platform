@@ -225,7 +225,7 @@ class ShopPosController extends Controller
     public function lookupBill(Request $request): JsonResponse
     {
         $user = $this->ensureShopOwner($request);
-        $billNo = trim((string) $request->query('bill_number', ''));
+        $billNo = \App\Support\BarcodeNormalizer::clean((string) $request->query('bill_number', '')) ?? '';
 
         if ($billNo === '') {
             return response()->json([
