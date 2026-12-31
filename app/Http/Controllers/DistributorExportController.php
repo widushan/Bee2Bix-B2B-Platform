@@ -8,6 +8,8 @@ use App\Models\Grn;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\Shop;
+use App\Models\ShopPayment;
+use App\Models\SupplierPayment;
 use App\Support\DistributorContext;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
@@ -35,6 +37,38 @@ class DistributorExportController extends Controller
         return view('distributor.invoice', [
             'order' => $order,
             'distributor' => $distributor,
+        ]);
+    }
+
+    public function shopPaymentInvoice(Request $request, ShopPayment $shopPayment): View
+    {
+        $distributor = DistributorContext::current();
+
+        abort_unless($distributor && $shopPayment->distributor_id === $distributor->id, 403);
+
+        $shopPayment->load(['shop', 'order', 'approver']);
+
+        return view('distributor.shop-payment-invoice', [
+            'payment' => $shopPayment,
+            'distributor' => $distributor,
+            'autoPrint' => $request->boolean('print'),
+        ]);
+    }
+
+    public function supplierPaymentInvoice(Request $request, SupplierPayment $supplierPayment): View
+    {
+        abort_unless(DistributorContext::isDistributorOwner(), 403);
+
+        $distributor = DistributorContext::current();
+
+        abort_unless($distributor && $supplierPayment->distributor_id === $distributor->id, 403);
+
+        $supplierPayment->load(['supplier', 'grn', 'recorder']);
+
+        return view('distributor.supplier-payment-invoice', [
+            'payment' => $supplierPayment,
+            'distributor' => $distributor,
+            'autoPrint' => $request->boolean('print'),
         ]);
     }
 

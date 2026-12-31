@@ -7,6 +7,7 @@ use App\Models\Brand;
 use App\Models\Measurement;
 use App\Models\Product;
 use App\Models\ProductCategory;
+use App\Support\BarcodeNormalizer;
 use App\Support\Bee2BixConstants;
 use App\Support\DistributorContext;
 use BackedEnum;
@@ -315,6 +316,33 @@ class ProductResource extends DistributorResourceBase
     {
         return $table
             ->defaultSort('created_at', 'desc')
+            ->searchable(false)
+            ->modifyQueryUsing(function (Builder $query, $livewire): void {
+                $raw = trim((string) ($livewire->searchQuery ?? ''));
+                if ($raw === '') {
+                    return;
+                }
+
+                $cleaned = BarcodeNormalizer::clean($raw) ?? '';
+                $candidates = BarcodeNormalizer::candidates($raw);
+                $like = '%' . $raw . '%';
+
+                $query->where(function (Builder $sub) use ($like, $cleaned, $candidates): void {
+                    $sub->where('name', 'like', $like)
+                        ->orWhere('product_code', 'like', $like)
+                        ->orWhere('barcode', 'like', $like);
+
+                    if ($cleaned !== '') {
+                        $cleanedLike = '%' . $cleaned . '%';
+                        $sub->orWhere('barcode', 'like', $cleanedLike)
+                            ->orWhere('product_code', 'like', $cleanedLike);
+                    }
+
+                    if (count($candidates) > 0) {
+                        $sub->orWhereIn('barcode', $candidates);
+                    }
+                });
+            })
             ->columns([
                 Tables\Columns\ImageColumn::make('images')
                     ->label('Image')
@@ -335,7 +363,6 @@ class ProductResource extends DistributorResourceBase
 
                         return implode(' • ', $ids);
                     })
-                    ->searchable(['name', 'product_code', 'barcode'])
                     ->sortable()
                     ->weight('bold')
                     ->wrap(),

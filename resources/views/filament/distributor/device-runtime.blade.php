@@ -51,13 +51,16 @@
             } catch {}
         };
 
-        // Enhance all Distributor barcode inputs (Products, PO, Direct GRN) with saved Device Management settings
+        // Enhance all Distributor barcode inputs (Products, PO, Direct GRN, Delivery OTP/QR) with saved Device Management settings
+        let lastCode = '';
+        let lastAt = 0;
+
         document.addEventListener('keydown', function (e) {
             const target = e.target;
             if (!target || target.tagName !== 'INPUT') return;
             const id = (target.id || '').toLowerCase();
             const name = (target.name || '').toLowerCase();
-            const isBarcodeField = id.includes('barcode') || name.includes('barcode');
+            const isBarcodeField = id.includes('barcode') || name.includes('barcode') || id.includes('otp') || name.includes('otp');
             if (!isBarcodeField) return;
 
             const cfg = readCfg();
@@ -65,20 +68,34 @@
 
             const isCtrlJ = e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'j';
             const isEnter = e.key === 'Enter' || e.code === 'NumpadEnter' || isCtrlJ;
-            if (!isEnter) return;
+            const isTab = e.key === 'Tab';
+            const suffixMode = cfg?.scanner?.suffixMode || 'auto';
+            const accept = (suffixMode === 'auto' && (isEnter || isTab))
+                || (suffixMode === 'enter' && isEnter)
+                || (suffixMode === 'tab' && isTab);
 
-            if (cfg?.scanner?.preventFormSubmitOnEnter !== false) {
+            if (!accept) return;
+
+            if (isEnter && cfg?.scanner?.preventFormSubmitOnEnter !== false) {
                 e.preventDefault();
             }
 
             const cleaned = cleanCode(target.value, cfg);
+            const minLen = Math.max(4, Number(cfg?.scanner?.minBarcodeLength || 4));
+            const dedupeMs = Math.max(0, Number(cfg?.scanner?.dedupeWindowMs ?? 220));
+            const now = Date.now();
+
             if (cleaned && cleaned !== target.value) {
                 target.value = cleaned;
                 target.dispatchEvent(new Event('input', { bubbles: true }));
                 target.dispatchEvent(new Event('change', { bubbles: true }));
             }
-            if (cleaned.length >= 4 && cfg?.scanner?.beepEnabled !== false) {
-                beep(cfg?.scanner?.beepVolume ?? 0.08);
+            if (cleaned.length >= minLen && cfg?.scanner?.beepEnabled !== false) {
+                if (!(dedupeMs > 0 && lastCode === cleaned.toLowerCase() && (now - lastAt) < dedupeMs)) {
+                    lastCode = cleaned.toLowerCase();
+                    lastAt = now;
+                    beep(cfg?.scanner?.beepVolume ?? 0.08);
+                }
             }
         }, true);
     })();

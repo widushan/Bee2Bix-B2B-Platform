@@ -18,7 +18,11 @@ import {
     formatLkr,
     formatQty,
 } from './types';
-import { cleanBarcode } from './barcodeUtils';
+import {
+    buildReceiptPrintUrl,
+    cleanBarcodeWithSettings,
+    useDeviceSettings,
+} from './deviceSettings';
 
 interface ShopSalesTabProps {
     loading: boolean;
@@ -37,6 +41,7 @@ export function ShopSalesTab({
     onSaleVoided,
     showToast,
 }: ShopSalesTabProps) {
+    const [deviceSettings] = useDeviceSettings();
     const [scanBillNo, setScanBillNo] = useState('');
     const [lookingUp, setLookingUp] = useState(false);
 
@@ -62,7 +67,7 @@ export function ShopSalesTab({
     };
 
     const runBillLookup = async (rawValue: string) => {
-        const cleaned = cleanBarcode(rawValue);
+        const cleaned = cleanBarcodeWithSettings(rawValue, deviceSettings);
         if (!cleaned || lookingUp) return;
 
         setLookingUp(true);
@@ -223,16 +228,21 @@ export function ShopSalesTab({
                     onChange={(e) => {
                         const val = e.target.value;
                         setScanBillNo(val);
-                        const cleaned = cleanBarcode(val);
+                        const cleaned = cleanBarcodeWithSettings(val, deviceSettings);
                         // Auto-lookup for No-Enter scanners scanning a complete POS bill barcode (POS-YYMMDD-0001)
                         if (/^POS-\d{6}-\d{4,}$/i.test(cleaned)) {
                             void runBillLookup(cleaned);
                         }
                     }}
                     onKeyDown={(e) => {
-                        if (e.key === 'Tab' && cleanBarcode(scanBillNo)) {
-                            e.preventDefault();
-                            void runBillLookup(scanBillNo);
+                        const isCtrlJ = e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'j';
+                        const isSubmitKey = e.key === 'Tab' || e.key === 'Enter' || e.code === 'NumpadEnter' || isCtrlJ;
+                        if (isSubmitKey) {
+                            const liveVal = e.currentTarget.value;
+                            if (cleanBarcodeWithSettings(liveVal, deviceSettings)) {
+                                e.preventDefault();
+                                void runBillLookup(liveVal);
+                            }
                         }
                     }}
                     placeholder="Scan printed bill barcode or enter Bill No (e.g. POS-261223-0001)..."
@@ -379,7 +389,7 @@ export function ShopSalesTab({
                                                     <span>View</span>
                                                 </button>
                                                 <a
-                                                    href={`${sale.receipt_url}?layout=thermal`}
+                                                    href={buildReceiptPrintUrl(sale.receipt_url, deviceSettings, undefined, true)}
                                                     target="_blank"
                                                     rel="noreferrer"
                                                     className="inline-flex items-center gap-1 rounded-lg bg-navy px-2.5 py-1 font-heading text-[11px] font-bold text-white hover:bg-navy-light"
@@ -507,16 +517,23 @@ export function ShopSalesTab({
 
                             <div className="flex flex-wrap gap-2">
                                 <a
-                                    href={`${activeSale.receipt_url}?layout=thermal&print=1`}
+                                    href={buildReceiptPrintUrl(
+                                        activeSale.receipt_url,
+                                        deviceSettings,
+                                        deviceSettings.printer.paperFormat === '58mm' ? '58mm' : '80mm',
+                                        true
+                                    )}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="inline-flex items-center gap-1.5 rounded-xl bg-navy px-4 py-2 font-heading text-xs font-bold text-white hover:bg-navy-light"
                                 >
                                     <Printer className="h-3.5 w-3.5 text-honey" />
-                                    <span>Reprint 80mm Receipt</span>
+                                    <span>
+                                        Reprint {deviceSettings.printer.paperFormat === '58mm' ? '58mm' : '80mm'} Receipt
+                                    </span>
                                 </a>
                                 <a
-                                    href={`${activeSale.receipt_url}?layout=a4&print=1`}
+                                    href={buildReceiptPrintUrl(activeSale.receipt_url, deviceSettings, 'a4', true)}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="inline-flex items-center gap-1.5 rounded-xl bg-honey px-4 py-2 font-heading text-xs font-extrabold text-navy-dark hover:bg-honey-light"

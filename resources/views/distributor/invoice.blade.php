@@ -572,5 +572,7 @@
             </div>
         </div>
     </div>
+
+    @include('distributor.partials.printer-device-config')
 </body>
 </html>

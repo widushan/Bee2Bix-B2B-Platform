@@ -49,7 +49,6 @@
     <div
         class="bee-dm-wrap"
         x-data="beeDistributorDeviceManager(@js($distributorName), @js($productsForTest))"
-        x-init="init()"
     >
         {{-- Toast --}}
         <div
@@ -131,7 +130,7 @@
                         <div class="bee-dm-panel-sub">USB HID, 2.4GHz Wireless, Bluetooth &amp; COM Serial Scanners</div>
                     </div>
                     <label style="display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; font-weight: 700; cursor: pointer;">
-                        <input type="checkbox" x-model="cfg.scanner.enabled" />
+                        <input type="checkbox" x-model="cfg.scanner.enabled" style="accent-color: #F5B942; width: 1rem; height: 1rem;" />
                         <span>Enabled</span>
                     </label>
                 </div>
@@ -205,6 +204,19 @@
                                 </template>
                             </div>
                         </template>
+
+                        {{-- Recent Test Scans History --}}
+                        <template x-if="scanHistory.length > 1">
+                            <div style="margin-top: 0.65rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem;">
+                                <span style="font-size: 0.68rem; font-weight: 700; text-transform: uppercase; color: #64748b;">Recent:</span>
+                                <template x-for="(item, idx) in scanHistory.slice(1)" :key="idx">
+                                    <span
+                                        style="background: #fff; border: 1px solid #dce5ea; border-radius: 0.4rem; padding: 0.15rem 0.45rem; font-family: monospace; font-size: 0.69rem; color: #334155;"
+                                        x-text="item.cleaned + (item.at ? ' (' + item.at + ')' : '')"
+                                    ></span>
+                                </template>
+                            </div>
+                        </template>
                     </div>
 
                     {{-- Scanner Form Fields --}}
@@ -265,6 +277,16 @@
                         </div>
 
                         <div>
+                            <label class="bee-dm-label">Min Barcode Length (digits)</label>
+                            <input type="number" min="4" max="14" class="bee-dm-input" style="font-weight: 700;" x-model.number="cfg.scanner.minBarcodeLength" />
+                        </div>
+
+                        <div>
+                            <label class="bee-dm-label">Double-Scan Guard (ms)</label>
+                            <input type="number" min="0" max="1000" step="20" class="bee-dm-input" style="font-weight: 700;" x-model.number="cfg.scanner.dedupeWindowMs" />
+                        </div>
+
+                        <div>
                             <label class="bee-dm-label">Strip Custom Prefix</label>
                             <input type="text" class="bee-dm-input" style="font-family: monospace;" x-model="cfg.scanner.stripPrefix" placeholder="Optional (e.g. *)" />
                         </div>
@@ -301,7 +323,7 @@
                         <div class="bee-dm-panel-sub">A4 Wholesale Invoice Printers, 80mm / 58mm Delivery Slip &amp; Thermal Printers</div>
                     </div>
                     <label style="display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; font-weight: 700; cursor: pointer;">
-                        <input type="checkbox" x-model="cfg.printer.enabled" />
+                        <input type="checkbox" x-model="cfg.printer.enabled" style="accent-color: #F5B942; width: 1rem; height: 1rem;" />
                         <span>Enabled</span>
                     </label>
                 </div>
@@ -385,6 +407,10 @@
 
                     <div class="bee-dm-toggles">
                         <label style="display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer;">
+                            <input type="checkbox" x-model="cfg.printer.autoPrintInvoice" />
+                            <span>Auto-Print on Invoice Open</span>
+                        </label>
+                        <label style="display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer;">
                             <input type="checkbox" x-model="cfg.printer.showLogo" />
                             <span>Print Distributor Logo</span>
                         </label>
@@ -399,7 +425,7 @@
     </div>
 
     <script>
-        function beeDistributorDeviceManager(distributorName, catalogProducts) {
+        window.beeDistributorDeviceManager = function beeDistributorDeviceManager(distributorName, catalogProducts) {
             const STORAGE_KEY = 'bee2bix_distributor_device_settings_v1';
             const DEFAULTS = {
                 scanner: {
@@ -409,6 +435,7 @@
                     suffixMode: 'auto',
                     maxKeystrokeGapMs: 140,
                     minBarcodeLength: 4,
+                    dedupeWindowMs: 220,
                     stripPrefix: '',
                     stripSuffix: '',
                     preventFormSubmitOnEnter: true,
@@ -425,6 +452,7 @@
                     connectionMode: 'browser_print',
                     deviceName: 'Default Office / Warehouse Printer',
                     paperFormat: 'a4',
+                    autoPrintInvoice: false,
                     showLogo: true,
                     showBarcode: true,
                     footerMessage: 'Thank you for your wholesale business!',
@@ -591,6 +619,7 @@
 
                     const info = this.analyze(cleaned);
                     this.scanHistory.unshift({
+                        at: new Date().toLocaleTimeString(),
                         raw,
                         cleaned,
                         terminator,
@@ -634,13 +663,19 @@
                     }
 
                     if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
-                        this.testKeyTimes.push(Date.now());
+                        const now = Date.now();
+                        const prev = this.testKeyTimes.length ? this.testKeyTimes[this.testKeyTimes.length - 1] : 0;
+                        if (prev > 0 && (now - prev) > Math.max(300, this.cfg.scanner.maxKeystrokeGapMs * 2)) {
+                            this.testKeyTimes = [];
+                        }
+                        this.testKeyTimes.push(now);
                         clearTimeout(this.testNoEnterTimer);
                         const inputEl = e.currentTarget;
                         this.testNoEnterTimer = setTimeout(() => {
-                            if (this.testKeyTimes.length >= 4) {
+                            const minLen = Math.max(4, Number(this.cfg.scanner.minBarcodeLength || 4));
+                            if (this.testKeyTimes.length >= minLen) {
                                 const avg = (this.testKeyTimes[this.testKeyTimes.length - 1] - this.testKeyTimes[0]) / Math.max(1, this.testKeyTimes.length - 1);
-                                if (avg <= Math.max(120, this.cfg.scanner.maxKeystrokeGapMs) && inputEl.value.trim().length >= 4) {
+                                if (avg <= Math.max(120, this.cfg.scanner.maxKeystrokeGapMs) && inputEl.value.trim().length >= minLen) {
                                     this.recordScan(inputEl.value, 'No-Enter (Auto Pause)');
                                 }
                             }
@@ -692,6 +727,7 @@
                                         buf = lines.pop() || '';
                                         for (const line of lines) {
                                             if (line.trim().length >= 4) {
+                                                window.dispatchEvent(new CustomEvent('bee2bix:dist-serial-barcode-scan', { detail: { code: line.trim() } }));
                                                 this.recordScan(line.trim(), 'Web Serial COM', 0);
                                             }
                                         }
@@ -831,14 +867,18 @@
 <div class="ruler">◄─── ${esc(p.paperFormat.toUpperCase())} MARGIN &amp; ALIGNMENT CHECK ───►</div>
 ${p.showBarcode ? `<div class="bc"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x + 8} 42" style="width:100%;max-width:210px;height:40px;">${rects}</svg><div style="font-family:monospace;font-size:11px;font-weight:700;letter-spacing:0.12em;margin-top:4px;">BEE2BIX-DIST-OK</div></div>` : ''}
 <div class="foot"><strong>${esc(p.footerMessage)}</strong><br/>Printer test page generated by Bee2Bix.</div>
-</div><script>window.addEventListener('load',function(){setTimeout(function(){window.print();},250);});<\/script></body></html>`);
+</div></body></html>`);
                     win.document.close();
+                    win.focus();
+                    setTimeout(() => {
+                        try { win.print(); } catch {}
+                    }, 300);
 
                     this.cfg.printer.lastVerifiedAt = new Date().toISOString();
                     this.persist();
                     this.notify('success', 'Opened ' + p.paperFormat.toUpperCase() + ' printer test page.');
                 },
             };
-        }
+        };
     </script>
 </x-filament-panels::page>

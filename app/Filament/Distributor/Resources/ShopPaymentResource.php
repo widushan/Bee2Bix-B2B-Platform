@@ -179,6 +179,20 @@ class ShopPaymentResource extends DistributorResourceBase
                     ]),
             ])
             ->recordActions([
+                Action::make('viewInvoice')
+                    ->label('View Invoice')
+                    ->icon('heroicon-o-document-text')
+                    ->color('primary')
+                    ->url(fn (ShopPayment $record): string => route('distributor.shop-payments.invoice', $record))
+                    ->openUrlInNewTab(),
+
+                Action::make('printInvoice')
+                    ->label('Print')
+                    ->icon('heroicon-o-printer')
+                    ->color('warning')
+                    ->url(fn (ShopPayment $record): string => route('distributor.shop-payments.invoice', ['shopPayment' => $record, 'print' => 1]))
+                    ->openUrlInNewTab(),
+
                 Action::make('approvePayment')
                     ->label('Approve Payment')
                     ->icon('heroicon-o-check-circle')

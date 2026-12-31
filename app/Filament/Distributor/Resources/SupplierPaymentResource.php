@@ -6,6 +6,7 @@ use App\Filament\Distributor\Resources\SupplierPaymentResource\Pages;
 use App\Models\Grn;
 use App\Models\SupplierPayment;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\DatePicker;
@@ -233,6 +234,20 @@ class SupplierPaymentResource extends DistributorResourceBase
                     ]),
             ])
             ->recordActions([
+                Action::make('viewInvoice')
+                    ->label('View Invoice')
+                    ->icon('heroicon-o-document-text')
+                    ->color('primary')
+                    ->url(fn (SupplierPayment $record): string => route('distributor.supplier-payments.invoice', $record))
+                    ->openUrlInNewTab(),
+
+                Action::make('printInvoice')
+                    ->label('Print')
+                    ->icon('heroicon-o-printer')
+                    ->color('warning')
+                    ->url(fn (SupplierPayment $record): string => route('distributor.supplier-payments.invoice', ['supplierPayment' => $record, 'print' => 1]))
+                    ->openUrlInNewTab(),
+
                 EditAction::make(),
                 DeleteAction::make(),
             ])
