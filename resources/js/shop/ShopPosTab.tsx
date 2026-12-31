@@ -11,15 +11,21 @@ import {
     Receipt,
     RefreshCw,
     Search,
+    Sliders,
     Trash2,
     User,
     X,
 } from 'lucide-react';
 import {
-    cleanBarcode,
     matchesBarcode,
     playPosScanBeep,
 } from './barcodeUtils';
+import {
+    buildReceiptPrintUrl,
+    cleanBarcodeWithSettings,
+    useDeviceSettings,
+    useHardwareBarcodeScanner,
+} from './deviceSettings';
 import {
     PosProduct,
     PosSaleRecord,
@@ -66,6 +72,7 @@ interface ShopPosTabProps {
     products: PosProduct[];
     onRefreshProducts: () => Promise<void>;
     onSaleCompleted: () => Promise<void>;
+    onOpenDeviceManagement?: () => void;
     showToast: (type: 'success' | 'error', text: string) => void;
 }
 
@@ -74,12 +81,18 @@ export function ShopPosTab({
     products,
     onRefreshProducts,
     onSaleCompleted,
+    onOpenDeviceManagement,
     showToast,
 }: ShopPosTabProps) {
+    const [deviceSettings] = useDeviceSettings();
     const searchRef = useRef<HTMLInputElement>(null);
     const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+    const noEnterTimerRef = useRef<number | null>(null);
     const [query, setQuery] = useState('');
     const [lines, setLines] = useState<BillLine[]>([]);
+    const linesRef = useRef<BillLine[]>([]);
+    linesRef.current = lines;
+    const [lastScanBadge, setLastScanBadge] = useState<string | null>(null);
 
     const [customerName, setCustomerName] = useState('');
     const [customerPhone, setCustomerPhone] = useState('');
@@ -91,9 +104,17 @@ export function ShopPosTab({
 
     const [completedSale, setCompletedSale] = useState<PosSaleRecord | null>(null);
 
+    // Auto-focus POS barcode search bar on tab mount when enabled in Device Management
+    useEffect(() => {
+        if (deviceSettings.scanner.enabled && deviceSettings.scanner.autoFocusPosInput) {
+            const t = window.setTimeout(() => searchRef.current?.focus(), 80);
+            return () => window.clearTimeout(t);
+        }
+    }, [deviceSettings.scanner.enabled, deviceSettings.scanner.autoFocusPosInput]);
+
     const filteredProducts = useMemo(() => {
         const q = query.trim().toLowerCase();
-        const cleanedQ = cleanBarcode(query);
+        const cleanedQ = cleanBarcodeWithSettings(query, deviceSettings);
         if (!q) return products;
         return products.filter(
             (p) =>
@@ -103,12 +124,12 @@ export function ShopPosTab({
                 (cleanedQ.length >= 4 && matchesBarcode(p.barcode, cleanedQ)) ||
                 (p.brand_name || '').toLowerCase().includes(q)
         );
-    }, [products, query]);
+    }, [products, query, deviceSettings]);
 
     const getProductBaseUsedInBill = (
         productId: number,
         excludeLineKey?: string,
-        sourceLines: BillLine[] = lines
+        sourceLines: BillLine[] = linesRef.current
     ): number => {
         let used = 0;
         for (const l of sourceLines) {
@@ -126,99 +147,110 @@ export function ShopPosTab({
         return used;
     };
 
-    const addProductToBill = (
-        product: PosProduct,
-        soldAsSubUnit = false,
-        soldAsPack = false
-    ) => {
-        if (product.stock_quantity <= 0) {
-            showToast('error', `${product.name} is currently out of stock.`);
-            return;
-        }
+    const addProductToBill = useCallback(
+        (product: PosProduct, soldAsSubUnit = false, soldAsPack = false): boolean => {
+            if (product.stock_quantity <= 0) {
+                showToast('error', `${product.name} is currently out of stock.`);
+                return false;
+            }
 
-        const usePack = soldAsPack && hasPackOption(product);
-        const useSub = !usePack && soldAsSubUnit && hasSubUnitOption(product);
-        const lineKey = `${product.id}:${usePack ? 'pack' : useSub ? 'sub' : 'main'}`;
-        const packRatio = usePack ? Math.max(1, Number(product.units_per_pack || 1)) : 1;
-        const subRatio = useSub ? Math.max(1, Number(product.sub_units_per_unit || 1)) : 1;
-        const unitLabel = usePack
-            ? product.pack_name || 'Box'
-            : useSub
-              ? product.sub_unit_name || 'Sub'
-              : product.base_unit_label || 'Unit';
-        const stepBase = usePack ? packRatio : 1 / subRatio;
+            const usePack = soldAsPack && hasPackOption(product);
+            const useSub = !usePack && soldAsSubUnit && hasSubUnitOption(product);
+            const lineKey = `${product.id}:${usePack ? 'pack' : useSub ? 'sub' : 'main'}`;
+            const packRatio = usePack ? Math.max(1, Number(product.units_per_pack || 1)) : 1;
+            const subRatio = useSub ? Math.max(1, Number(product.sub_units_per_unit || 1)) : 1;
+            const unitLabel = usePack
+                ? product.pack_name || 'Box'
+                : useSub
+                  ? product.sub_unit_name || 'Sub'
+                  : product.base_unit_label || 'Unit';
+            const stepBase = usePack ? packRatio : 1 / subRatio;
 
-        const currentBaseUsed = getProductBaseUsedInBill(product.id);
-        if (currentBaseUsed + stepBase > product.stock_quantity + 0.0005) {
-            showToast(
-                'error',
-                `Only ${product.stock_breakdown || formatQty(product.stock_quantity)} of ${product.name} available.`
-            );
-            return;
-        }
+            // Validate against live linesRef so rapid back-to-back scans never read stale state
+            const currentBaseUsed = getProductBaseUsedInBill(product.id, undefined, linesRef.current);
+            if (currentBaseUsed + stepBase > product.stock_quantity + 0.0005) {
+                showToast(
+                    'error',
+                    `Only ${product.stock_breakdown || formatQty(product.stock_quantity)} of ${product.name} available.`
+                );
+                return false;
+            }
 
-        const existing = lines.find((l) => l.lineKey === lineKey);
-        if (existing) {
-            setLines((prev) =>
-                prev.map((l) =>
-                    l.lineKey === lineKey ? { ...l, quantity: l.quantity + 1 } : l
+            const basePrice =
+                product.retail_price > 0 ? product.retail_price : product.last_buying_cost;
+
+            const defaultPrice = usePack
+                ? Number(product.pack_retail_price || 0) > 0
+                    ? Number(product.pack_retail_price)
+                    : Math.round(basePrice * packRatio * 100) / 100
+                : useSub
+                  ? Number(product.sub_unit_retail_price || 0) > 0
+                      ? Number(product.sub_unit_retail_price)
+                      : Math.round((basePrice / subRatio) * 100) / 100
+                  : basePrice;
+
+            const defaultDiscPerItem = Math.min(
+                defaultPrice,
+                Math.max(
+                    0,
+                    Number(
+                        usePack
+                            ? product.pack_discount || 0
+                            : useSub
+                              ? product.sub_unit_discount || 0
+                              : product.discount_per_item || 0
+                    )
                 )
             );
-            return;
-        }
 
-        const basePrice =
-            product.retail_price > 0 ? product.retail_price : product.last_buying_cost;
+            setLines((prev) => {
+                const existing = prev.find((l) => l.lineKey === lineKey);
+                const next = existing
+                    ? prev.map((l) =>
+                          l.lineKey === lineKey ? { ...l, quantity: l.quantity + 1 } : l
+                      )
+                    : [
+                          ...prev,
+                          {
+                              lineKey,
+                              product,
+                              soldAsSubUnit: useSub,
+                              soldAsPack: usePack,
+                              unitLabel,
+                              quantity: 1,
+                              unitPrice: defaultPrice,
+                              discountPerItem: defaultDiscPerItem,
+                          },
+                      ];
+                linesRef.current = next;
+                return next;
+            });
 
-        const defaultPrice = usePack
-            ? Number(product.pack_retail_price || 0) > 0
-                ? Number(product.pack_retail_price)
-                : Math.round(basePrice * packRatio * 100) / 100
-            : useSub
-              ? Number(product.sub_unit_retail_price || 0) > 0
-                  ? Number(product.sub_unit_retail_price)
-                  : Math.round((basePrice / subRatio) * 100) / 100
-              : basePrice;
+            return true;
+        },
+        [showToast]
+    );
 
-        const defaultDiscPerItem = Math.min(
-            defaultPrice,
-            Math.max(
-                0,
-                Number(
-                    usePack
-                        ? product.pack_discount || 0
-                        : useSub
-                          ? product.sub_unit_discount || 0
-                          : product.discount_per_item || 0
-                )
-            )
-        );
-
-        setLines((prev) => [
-            ...prev,
-            {
-                lineKey,
-                product,
-                soldAsSubUnit: useSub,
-                soldAsPack: usePack,
-                unitLabel,
-                quantity: 1,
-                unitPrice: defaultPrice,
-                discountPerItem: defaultDiscPerItem,
-            },
-        ]);
-    };
+    const triggerScanBeep = useCallback(
+        (success: boolean) => {
+            if (!deviceSettings.scanner.beepEnabled) return;
+            playPosScanBeep(success, deviceSettings.scanner.beepVolume);
+        },
+        [deviceSettings.scanner.beepEnabled, deviceSettings.scanner.beepVolume]
+    );
 
     const processScannedCode = useCallback(
-        (rawInput: string, allowSinglePartial = false): boolean => {
-            const cleaned = cleanBarcode(rawInput);
+        (rawInput: string, allowSinglePartial = false, notifyNotFound = false): boolean => {
+            const cleaned = cleanBarcodeWithSettings(rawInput, deviceSettings);
             if (!cleaned) return false;
 
             const now = Date.now();
-            // Guard against hardware scanner double-firing the exact same barcode within 450ms
+            const dedupeMs = Math.max(0, Number(deviceSettings.scanner.dedupeWindowMs ?? 220));
+            // Guard against duplicate Enter + No-Enter timer or hardware double-trigger
             if (
+                dedupeMs > 0 &&
                 lastScanRef.current.code === cleaned.toLowerCase() &&
-                now - lastScanRef.current.at < 450
+                now - lastScanRef.current.at < dedupeMs
             ) {
                 setQuery('');
                 return true;
@@ -226,7 +258,7 @@ export function ShopPosTab({
 
             const qLower = cleaned.toLowerCase();
 
-            // Priority 1: Universal barcode match (handles spaces, AIM prefixes, GS1-128, UPC-A <-> EAN-13)
+            // Priority 1: Universal barcode match (spaces, AIM prefixes, GS1-128, UPC-A <-> EAN-13)
             // or exact Shop Product Code match (e.g. SHP-0001)
             const exact = products.find(
                 (p) =>
@@ -236,10 +268,15 @@ export function ShopPosTab({
 
             if (exact) {
                 lastScanRef.current = { code: qLower, at: now };
-                addProductToBill(exact);
-                playPosScanBeep(true);
+                const added = addProductToBill(exact);
+                triggerScanBeep(added);
+                if (added) {
+                    setLastScanBadge(`${exact.name} (${cleaned})`);
+                }
                 setQuery('');
-                searchRef.current?.focus();
+                if (deviceSettings.scanner.autoFocusPosInput) {
+                    searchRef.current?.focus();
+                }
                 return true;
             }
 
@@ -255,116 +292,109 @@ export function ShopPosTab({
                 );
                 if (partial.length === 1) {
                     lastScanRef.current = { code: qLower, at: now };
-                    addProductToBill(partial[0]);
-                    playPosScanBeep(true);
+                    const added = addProductToBill(partial[0]);
+                    triggerScanBeep(added);
+                    if (added) {
+                        setLastScanBadge(`${partial[0].name}`);
+                    }
                     setQuery('');
-                    searchRef.current?.focus();
+                    if (deviceSettings.scanner.autoFocusPosInput) {
+                        searchRef.current?.focus();
+                    }
                     return true;
                 }
-                playPosScanBeep(false);
+            }
+
+            if (allowSinglePartial || notifyNotFound) {
+                triggerScanBeep(false);
                 showToast('error', `No product matched barcode "${cleaned}".`);
+                setQuery('');
+                if (deviceSettings.scanner.autoFocusPosInput) {
+                    searchRef.current?.focus();
+                }
             }
 
             return false;
         },
-        [products, lines]
+        [products, deviceSettings, addProductToBill, triggerScanBeep, showToast]
     );
 
     const handleScanEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        // Support BOTH Enter-suffix AND Tab-suffix USB/Bluetooth barcode scanners
-        if (e.key !== 'Enter' && e.key !== 'Tab') return;
-        const cleaned = cleanBarcode(query);
+        // Support Enter, NumpadEnter, Tab, AND Ctrl+J (LF terminator used by some USB/RS232 scanners)
+        const isCtrlJ = e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'j';
+        const isEnter = e.key === 'Enter' || e.code === 'NumpadEnter' || isCtrlJ;
+        const isTab = e.key === 'Tab';
+        if (!isEnter && !isTab) return;
+
+        // Read LIVE DOM value so React state batching NEVER drops the last 1-3 scanned digits!
+        const liveVal = e.currentTarget.value;
+        const cleaned = cleanBarcodeWithSettings(liveVal, deviceSettings);
         if (!cleaned) return;
+
         e.preventDefault();
-        processScannedCode(query, e.key === 'Enter');
+        if (noEnterTimerRef.current !== null) {
+            window.clearTimeout(noEnterTimerRef.current);
+            noEnterTimerRef.current = null;
+        }
+        processScannedCode(liveVal, isEnter, true);
     };
 
-    // Support NO-ENTER scanners: if user/scanner inputs an exact product barcode (>= 6 chars)
-    // without sending Enter/Tab, auto-add after a brief 180ms settle pause.
-    useEffect(() => {
-        const cleaned = cleanBarcode(query);
-        if (cleaned.length < 6) return;
+    const handleScanPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+        const pasted = e.clipboardData.getData('text');
+        const cleaned = cleanBarcodeWithSettings(pasted, deviceSettings);
+        if (cleaned.length >= Math.max(4, deviceSettings.scanner.minBarcodeLength || 4)) {
+            const matched = products.find(
+                (p) =>
+                    matchesBarcode(p.barcode, cleaned) ||
+                    (p.product_code && p.product_code.trim().toLowerCase() === cleaned.toLowerCase())
+            );
+            if (matched) {
+                e.preventDefault();
+                processScannedCode(pasted, false, false);
+            }
+        }
+    };
 
-        const exactBarcodeMatch = products.find((p) => matchesBarcode(p.barcode, cleaned));
+    // Support NO-ENTER scanners inside the search bar (including 6-digit barcodes like 113859)
+    useEffect(() => {
+        if (!deviceSettings.scanner.enabled) return;
+        const suffixMode = deviceSettings.scanner.suffixMode || 'auto';
+        if (suffixMode === 'enter' || suffixMode === 'tab') return;
+
+        const cleaned = cleanBarcodeWithSettings(query, deviceSettings);
+        const minLen = Math.max(4, deviceSettings.scanner.minBarcodeLength || 4);
+        if (cleaned.length < minLen) return;
+
+        const exactBarcodeMatch = products.find(
+            (p) =>
+                matchesBarcode(p.barcode, cleaned) ||
+                (p.product_code && p.product_code.trim().toLowerCase() === cleaned.toLowerCase())
+        );
         if (!exactBarcodeMatch) return;
 
-        const timer = window.setTimeout(() => {
-            processScannedCode(query, false);
-        }, 180);
+        const settleMs = Math.max(140, Math.min(280, (deviceSettings.scanner.maxKeystrokeGapMs || 140) + 40));
+        noEnterTimerRef.current = window.setTimeout(() => {
+            noEnterTimerRef.current = null;
+            processScannedCode(query, false, false);
+        }, settleMs);
 
-        return () => window.clearTimeout(timer);
-    }, [query, products, processScannedCode]);
-
-    // Global Hands-Free Keyboard-Wedge Scanner Listener:
-    // Captures rapid scanner bursts (< 65ms/char) even when focus isn't inside the search bar!
-    useEffect(() => {
-        let buffer = '';
-        let lastKeyTime = 0;
-        let flushTimer: number | null = null;
-
-        const flushBuffer = () => {
-            if (flushTimer !== null) {
-                window.clearTimeout(flushTimer);
-                flushTimer = null;
-            }
-            const raw = buffer;
-            buffer = '';
-            if (cleanBarcode(raw).length >= 6) {
-                processScannedCode(raw, false);
-            }
-        };
-
-        const onWindowKeyDown = (e: KeyboardEvent) => {
-            if (completedSale) return;
-            const target = e.target as HTMLElement | null;
-            const tag = target?.tagName?.toLowerCase();
-            // Do not hijack typing inside any active form input, textarea, or select
-            if (
-                tag === 'input' ||
-                tag === 'textarea' ||
-                tag === 'select' ||
-                target?.isContentEditable
-            ) {
-                return;
-            }
-            if (e.ctrlKey || e.altKey || e.metaKey) return;
-
-            const now = Date.now();
-            if (e.key === 'Enter' || e.key === 'Tab') {
-                if (buffer.length >= 6) {
-                    e.preventDefault();
-                    flushBuffer();
-                } else {
-                    buffer = '';
-                }
-                return;
-            }
-
-            if (e.key.length === 1) {
-                if (now - lastKeyTime > 85) {
-                    buffer = '';
-                }
-                buffer += e.key;
-                lastKeyTime = now;
-
-                if (flushTimer !== null) window.clearTimeout(flushTimer);
-                // Handles no-enter scanners firing outside the search box
-                flushTimer = window.setTimeout(() => {
-                    if (buffer.length >= 8) {
-                        flushBuffer();
-                    } else {
-                        buffer = '';
-                    }
-                }, 140);
-            }
-        };
-
-        window.addEventListener('keydown', onWindowKeyDown);
         return () => {
-            window.removeEventListener('keydown', onWindowKeyDown);
-            if (flushTimer !== null) window.clearTimeout(flushTimer);
+            if (noEnterTimerRef.current !== null) {
+                window.clearTimeout(noEnterTimerRef.current);
+                noEnterTimerRef.current = null;
+            }
         };
-    }, [completedSale, processScannedCode]);
+    }, [query, products, deviceSettings, processScannedCode]);
+
+    // Global Hands-Free Capture-Phase Hardware Barcode Scanner Listener
+    // Persists across React re-renders and prevents focused buttons from stealing Enter keys!
+    useHardwareBarcodeScanner({
+        enabled: !completedSale,
+        settings: deviceSettings,
+        onScan: (rawCode) => {
+            processScannedCode(rawCode, false, true);
+        },
+    });
 
     const updateLine = (
         lineKey: string,
@@ -504,6 +534,10 @@ export function ShopPosTab({
                 setCompletedSale(data.sale);
                 clearBill();
                 showToast('success', data.message || 'POS bill completed!');
+                if (deviceSettings.printer.enabled && deviceSettings.printer.autoPrintAfterSale) {
+                    const autoUrl = buildReceiptPrintUrl(data.sale.receipt_url, deviceSettings);
+                    window.open(autoUrl, '_blank', 'noopener,noreferrer');
+                }
                 await onSaleCompleted();
             }
         } catch (error) {
@@ -530,15 +564,35 @@ export function ShopPosTab({
                     </p>
                 </div>
 
-                <button
-                    type="button"
-                    onClick={() => onRefreshProducts()}
-                    disabled={loading}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-navy/15 bg-white px-3.5 py-2 font-heading text-xs font-bold text-navy shadow-xs hover:border-honey"
-                >
-                    <RefreshCw className={`h-3.5 w-3.5 text-honey-dark ${loading ? 'animate-spin' : ''}`} />
-                    <span>Refresh Stock</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                    {onOpenDeviceManagement && (
+                        <button
+                            type="button"
+                            onClick={onOpenDeviceManagement}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-navy/15 bg-white px-3 py-2 font-heading text-xs font-bold text-navy shadow-xs hover:border-honey"
+                            title="Configure Barcode Reader & Printer"
+                        >
+                            <span
+                                className={`h-2 w-2 rounded-full ${
+                                    deviceSettings.scanner.enabled ? 'bg-emerald-500' : 'bg-rose-400'
+                                }`}
+                            />
+                            <Sliders className="h-3.5 w-3.5 text-honey-dark" />
+                            <span>
+                                {deviceSettings.scanner.enabled ? 'Scanner Ready' : 'Scanner Off'}
+                            </span>
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        onClick={() => onRefreshProducts()}
+                        disabled={loading}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-navy/15 bg-white px-3.5 py-2 font-heading text-xs font-bold text-navy shadow-xs hover:border-honey"
+                    >
+                        <RefreshCw className={`h-3.5 w-3.5 text-honey-dark ${loading ? 'animate-spin' : ''}`} />
+                        <span>Refresh Stock</span>
+                    </button>
+                </div>
             </div>
 
             <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 items-start">
@@ -555,9 +609,16 @@ export function ShopPosTab({
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
                                 onKeyDown={handleScanEnter}
-                                placeholder="Scan any barcode (Auto-Enter or No-Enter), type SHP-0001, or search product..."
+                                onPaste={handleScanPaste}
+                                placeholder="Scan any barcode (hands-free or here), type SHP-0001, or search product..."
                                 className="w-full bg-transparent py-1 text-sm font-medium text-navy outline-none placeholder:text-navy/45"
                             />
+                            {lastScanBadge && !query && (
+                                <span className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10.5px] font-bold text-emerald-700">
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    <span className="max-w-[160px] truncate">{lastScanBadge}</span>
+                                </span>
+                            )}
                             {query && (
                                 <button
                                     type="button"
@@ -1198,16 +1259,26 @@ export function ShopPosTab({
 
                             <div className="grid grid-cols-2 gap-2.5">
                                 <a
-                                    href={`${completedSale.receipt_url}?layout=thermal&print=1`}
+                                    href={buildReceiptPrintUrl(
+                                        completedSale.receipt_url,
+                                        deviceSettings,
+                                        deviceSettings.printer.paperFormat === '58mm' ? '58mm' : '80mm'
+                                    )}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-navy px-3.5 py-2.5 font-heading text-xs font-bold text-white hover:bg-navy-light"
                                 >
                                     <Printer className="h-4 w-4 text-honey" />
-                                    <span>Print 80mm Bill</span>
+                                    <span>
+                                        Print {deviceSettings.printer.paperFormat === '58mm' ? '58mm' : '80mm'} Bill
+                                    </span>
                                 </a>
                                 <a
-                                    href={`${completedSale.receipt_url}?layout=a4&print=1`}
+                                    href={buildReceiptPrintUrl(
+                                        completedSale.receipt_url,
+                                        deviceSettings,
+                                        'a4'
+                                    )}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-honey px-3.5 py-2.5 font-heading text-xs font-extrabold text-navy-dark hover:bg-honey-light"

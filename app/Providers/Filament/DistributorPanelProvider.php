@@ -59,6 +59,7 @@ class DistributorPanelProvider extends PanelProvider
                 NavigationGroup::make()->label('Returns')->collapsible(true),
                 NavigationGroup::make()->label('Users')->collapsible(true),
                 NavigationGroup::make()->label('Analytics')->collapsible(true),
+                NavigationGroup::make()->label('Hardware & Devices')->collapsible(true),
             ])
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
@@ -71,6 +72,10 @@ class DistributorPanelProvider extends PanelProvider
             ->renderHook(
                 PanelsRenderHook::BODY_END,
                 fn () => view('filament.distributor.order-sound-alert'),
+            )
+            ->renderHook(
+                PanelsRenderHook::BODY_END,
+                fn () => view('filament.distributor.device-runtime'),
             )
             ->discoverResources(in: app_path('Filament/Distributor/Resources'), for: 'App\\Filament\\Distributor\\Resources')
             ->discoverPages(in: app_path('Filament/Distributor/Pages'), for: 'App\\Filament\\Distributor\\Pages')

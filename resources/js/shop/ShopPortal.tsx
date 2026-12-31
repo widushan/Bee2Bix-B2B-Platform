@@ -10,6 +10,7 @@ import {
     Building2,
     CheckCircle2,
     ClipboardList,
+    Cpu,
     CreditCard,
     Eye,
     EyeOff,
@@ -41,10 +42,14 @@ import {
     X,
 } from 'lucide-react';
 import {
-    cleanBarcode,
     matchesBarcode,
     playPosScanBeep,
 } from './barcodeUtils';
+import {
+    cleanBarcodeWithSettings,
+    useDeviceSettings,
+    useHardwareBarcodeScanner,
+} from './deviceSettings';
 import {
     CatalogBrand,
     CatalogCategory,
@@ -75,6 +80,7 @@ import { ShopSalesTab } from './ShopSalesTab';
 import { ShopAccountsTab } from './ShopAccountsTab';
 import { ShopDashboardTab } from './ShopDashboardTab';
 import { ShopOrderPaymentsSummaryTab } from './ShopOrderPaymentsSummaryTab';
+import { ShopDeviceManagementTab } from './ShopDeviceManagementTab';
 
 type ShopTab =
     | 'dashboard'
@@ -88,6 +94,7 @@ type ShopTab =
     | 'payments'
     | 'order_payments_summary'
     | 'returns'
+    | 'devices'
     | 'profile';
 
 interface ShopPortalProps {
@@ -275,9 +282,11 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
     const [catalogCategories, setCatalogCategories] = useState<CatalogCategory[]>([]);
     const [catalogBrands, setCatalogBrands] = useState<CatalogBrand[]>([]);
     const [catalogProducts, setCatalogProducts] = useState<CatalogProduct[]>([]);
+    const [deviceSettings] = useDeviceSettings();
     const [catalogSearch, setCatalogSearch] = useState('');
     const catalogSearchRef = useRef<HTMLInputElement>(null);
     const catalogLastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+    const catalogNoEnterTimerRef = useRef<number | null>(null);
     const [catalogCategoryId, setCatalogCategoryId] = useState<string>('all');
     const [catalogBrandId, setCatalogBrandId] = useState<string>('all');
 
@@ -562,7 +571,7 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
             loadCatalog(selectedDistributorId);
         } else if (activeTab === 'stock') {
             loadStock();
-        } else if (activeTab === 'pos') {
+        } else if (activeTab === 'pos' || activeTab === 'devices') {
             loadPosProducts();
         } else if (activeTab === 'sales') {
             loadPosSales();
@@ -1249,7 +1258,7 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
 
     const filteredProducts = useMemo(() => {
         const q = catalogSearch.trim().toLowerCase();
-        const cleanedQ = cleanBarcode(catalogSearch);
+        const cleanedQ = cleanBarcodeWithSettings(catalogSearch, deviceSettings);
         return catalogProducts.filter((p) => {
             if (catalogCategoryId !== 'all' && String(p.category_id) !== catalogCategoryId) {
                 return false;
@@ -1266,18 +1275,20 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                 (p.brand_name || '').toLowerCase().includes(q)
             );
         });
-    }, [catalogProducts, catalogSearch, catalogCategoryId, catalogBrandId]);
+    }, [catalogProducts, catalogSearch, catalogCategoryId, catalogBrandId, deviceSettings]);
 
     const applyScannedCatalogBarcode = useCallback(
         (rawInput: string, notifyNotFound = false) => {
-            const cleaned = cleanBarcode(rawInput);
+            const cleaned = cleanBarcodeWithSettings(rawInput, deviceSettings);
             if (!cleaned) return;
 
             const now = Date.now();
             const qLower = cleaned.toLowerCase();
+            const dedupeMs = Math.max(0, Number(deviceSettings.scanner.dedupeWindowMs ?? 220));
             if (
+                dedupeMs > 0 &&
                 catalogLastScanRef.current.code === qLower &&
-                now - catalogLastScanRef.current.at < 450
+                now - catalogLastScanRef.current.at < dedupeMs
             ) {
                 return;
             }
@@ -1294,112 +1305,76 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
 
             if (matched) {
                 catalogLastScanRef.current = { code: qLower, at: now };
-                playPosScanBeep(true);
+                if (deviceSettings.scanner.beepEnabled) {
+                    playPosScanBeep(true, deviceSettings.scanner.beepVolume);
+                }
                 showToast('success', `Found "${matched.name}" in Wholesale Catalog.`);
             } else if (notifyNotFound) {
-                playPosScanBeep(false);
+                if (deviceSettings.scanner.beepEnabled) {
+                    playPosScanBeep(false, deviceSettings.scanner.beepVolume);
+                }
                 showToast('error', `No catalog product matched barcode "${cleaned}".`);
             }
         },
-        [catalogProducts, showToast]
+        [catalogProducts, deviceSettings, showToast]
     );
 
     const handleCatalogSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (e.key !== 'Enter' && e.key !== 'Tab') return;
-        const cleaned = cleanBarcode(catalogSearch);
+        const isCtrlJ = e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'j';
+        const isEnter = e.key === 'Enter' || e.code === 'NumpadEnter' || isCtrlJ;
+        const isTab = e.key === 'Tab';
+        if (!isEnter && !isTab) return;
+
+        const liveVal = e.currentTarget.value;
+        const cleaned = cleanBarcodeWithSettings(liveVal, deviceSettings);
         if (!cleaned) return;
         e.preventDefault();
-        applyScannedCatalogBarcode(catalogSearch, e.key === 'Enter');
+        if (catalogNoEnterTimerRef.current !== null) {
+            window.clearTimeout(catalogNoEnterTimerRef.current);
+            catalogNoEnterTimerRef.current = null;
+        }
+        applyScannedCatalogBarcode(liveVal, isEnter);
     };
 
     // No-Enter hardware barcode scanner support inside Wholesale Catalog search bar
     useEffect(() => {
-        if (activeTab !== 'catalog') return;
-        const cleaned = cleanBarcode(catalogSearch);
-        if (cleaned.length < 6) return;
+        if (activeTab !== 'catalog' || !deviceSettings.scanner.enabled) return;
+        const suffixMode = deviceSettings.scanner.suffixMode || 'auto';
+        if (suffixMode === 'enter' || suffixMode === 'tab') return;
+
+        const cleaned = cleanBarcodeWithSettings(catalogSearch, deviceSettings);
+        const minLen = Math.max(4, deviceSettings.scanner.minBarcodeLength || 4);
+        if (cleaned.length < minLen) return;
 
         const exact = catalogProducts.find((p) => matchesBarcode(p.barcode, cleaned));
         if (!exact) return;
 
-        const timer = window.setTimeout(() => {
+        const settleMs = Math.max(140, Math.min(280, (deviceSettings.scanner.maxKeystrokeGapMs || 140) + 40));
+        catalogNoEnterTimerRef.current = window.setTimeout(() => {
+            catalogNoEnterTimerRef.current = null;
             if (catalogSearch !== cleaned) {
                 setCatalogSearch(cleaned);
             }
             if (catalogCategoryId !== 'all') setCatalogCategoryId('all');
             if (catalogBrandId !== 'all') setCatalogBrandId('all');
-        }, 180);
+        }, settleMs);
 
-        return () => window.clearTimeout(timer);
-    }, [activeTab, catalogSearch, catalogProducts, catalogCategoryId, catalogBrandId]);
-
-    // Global Hands-Free Hardware Barcode Scanner listener while browsing Wholesale Catalog
-    useEffect(() => {
-        if (activeTab !== 'catalog') return;
-        let buffer = '';
-        let lastKeyTime = 0;
-        let flushTimer: number | null = null;
-
-        const flushBuffer = () => {
-            if (flushTimer !== null) {
-                window.clearTimeout(flushTimer);
-                flushTimer = null;
-            }
-            const raw = buffer;
-            buffer = '';
-            if (cleanBarcode(raw).length >= 6) {
-                applyScannedCatalogBarcode(raw, true);
-            }
-        };
-
-        const onWindowKeyDown = (e: KeyboardEvent) => {
-            if (cartOpen) return;
-            const target = e.target as HTMLElement | null;
-            const tag = target?.tagName?.toLowerCase();
-            if (
-                tag === 'input' ||
-                tag === 'textarea' ||
-                tag === 'select' ||
-                target?.isContentEditable
-            ) {
-                return;
-            }
-            if (e.ctrlKey || e.altKey || e.metaKey) return;
-
-            const now = Date.now();
-            if (e.key === 'Enter' || e.key === 'Tab') {
-                if (buffer.length >= 6) {
-                    e.preventDefault();
-                    flushBuffer();
-                } else {
-                    buffer = '';
-                }
-                return;
-            }
-
-            if (e.key.length === 1) {
-                if (now - lastKeyTime > 85) {
-                    buffer = '';
-                }
-                buffer += e.key;
-                lastKeyTime = now;
-
-                if (flushTimer !== null) window.clearTimeout(flushTimer);
-                flushTimer = window.setTimeout(() => {
-                    if (buffer.length >= 8) {
-                        flushBuffer();
-                    } else {
-                        buffer = '';
-                    }
-                }, 140);
-            }
-        };
-
-        window.addEventListener('keydown', onWindowKeyDown);
         return () => {
-            window.removeEventListener('keydown', onWindowKeyDown);
-            if (flushTimer !== null) window.clearTimeout(flushTimer);
+            if (catalogNoEnterTimerRef.current !== null) {
+                window.clearTimeout(catalogNoEnterTimerRef.current);
+                catalogNoEnterTimerRef.current = null;
+            }
         };
-    }, [activeTab, cartOpen, applyScannedCatalogBarcode]);
+    }, [activeTab, catalogSearch, catalogProducts, catalogCategoryId, catalogBrandId, deviceSettings]);
+
+    // Global Hands-Free Capture-Phase Hardware Barcode Scanner listener while browsing Wholesale Catalog
+    useHardwareBarcodeScanner({
+        enabled: activeTab === 'catalog' && !cartOpen,
+        settings: deviceSettings,
+        onScan: (rawCode) => {
+            applyScannedCatalogBarcode(rawCode, true);
+        },
+    });
 
     const approvedDistributors = useMemo(
         () => distributors.filter((d) => d.shop_status === 'approved'),
@@ -1481,6 +1456,10 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                     icon: RotateCcw,
                 },
             ],
+        },
+        {
+            title: 'Hardware & Devices',
+            items: [{ id: 'devices', label: 'Device Management', icon: Cpu }],
         },
         {
             title: 'Account',
@@ -2426,6 +2405,7 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                     await loadPosProducts();
                                     await loadOverview();
                                 }}
+                                onOpenDeviceManagement={() => setActiveTab('devices')}
                                 showToast={showToast}
                             />
                         )}
@@ -3387,6 +3367,16 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                     </form>
                                 </div>
                             </>
+                        )}
+
+                        {/* ==================== DEVICE MANAGEMENT TAB ==================== */}
+                        {activeTab === 'devices' && (
+                            <ShopDeviceManagementTab
+                                shopName={shopDisplayName}
+                                products={posProducts}
+                                showToast={showToast}
+                                onGoToPos={() => setActiveTab('pos')}
+                            />
                         )}
                     </div>
                 </main>

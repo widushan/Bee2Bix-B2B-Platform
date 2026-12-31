@@ -302,13 +302,19 @@ class ShopPosController extends Controller
             ->orderByRaw("CASE WHEN status = 'approved' THEN 0 ELSE 1 END")
             ->first();
 
+        $rawLayout = (string) $request->query('layout', 'thermal');
+        $layout = in_array($rawLayout, ['a4', 'thermal58', 'thermal'], true) ? $rawLayout : 'thermal';
+
         return view('shop.pos-receipt', [
             'sale' => $sale,
             'user' => $user,
             'shop' => $primaryShop,
             'shopLogoUrl' => $this->publicUrl($primaryShop?->shop_logo),
             'barcodeSvg' => Code128Barcode::toSvg($sale->bill_number, 54, 1.7),
-            'layout' => $request->query('layout', 'thermal') === 'a4' ? 'a4' : 'thermal',
+            'layout' => $layout,
+            'showLogo' => $request->query('logo', '1') !== '0',
+            'showBarcode' => $request->query('barcode', '1') !== '0',
+            'footerMessage' => trim((string) $request->query('footer', '')) ?: 'Thank you for shopping with us!',
             'autoPrint' => $request->boolean('print'),
         ]);
     }

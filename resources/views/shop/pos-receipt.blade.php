@@ -19,7 +19,7 @@
             print-color-adjust: exact;
         }
         .toolbar {
-            max-width: {{ $layout === 'a4' ? '790px' : '380px' }};
+            max-width: {{ $layout === 'a4' ? '790px' : ($layout === 'thermal58' ? '260px' : '380px') }};
             margin: 0 auto 16px;
             display: flex;
             flex-wrap: wrap;
@@ -54,7 +54,7 @@
             border-radius: 14px;
             box-shadow: 0 12px 32px -12px rgba(20, 43, 59, 0.22);
             overflow: hidden;
-            max-width: {{ $layout === 'a4' ? '790px' : '340px' }};
+            max-width: {{ $layout === 'a4' ? '790px' : ($layout === 'thermal58' ? '230px' : '340px') }};
         }
         .top-accent {
             height: 5px;
@@ -217,18 +217,20 @@
         @media print {
             body { background: #ffffff; padding: 0; }
             .toolbar { display: none !important; }
-            .sheet { box-shadow: none; border-radius: 0; max-width: {{ $layout === 'a4' ? '100%' : '80mm' }}; }
-            @page { margin: {{ $layout === 'a4' ? '10mm' : '3mm' }}; }
+            .sheet { box-shadow: none; border-radius: 0; max-width: {{ $layout === 'a4' ? '100%' : ($layout === 'thermal58' ? '58mm' : '80mm') }}; }
+            @page { margin: {{ $layout === 'a4' ? '10mm' : '2mm' }}; }
         }
     </style>
 </head>
 <body>
     <div class="toolbar">
         <div class="toolbar-group">
+            <a href="{{ route('shop.pos.receipt', ['sale' => $sale->id, 'layout' => 'thermal58']) }}"
+               class="btn {{ $layout === 'thermal58' ? 'btn-active' : '' }}">58mm</a>
             <a href="{{ route('shop.pos.receipt', ['sale' => $sale->id, 'layout' => 'thermal']) }}"
-               class="btn {{ $layout === 'thermal' ? 'btn-active' : '' }}">80mm Receipt</a>
+               class="btn {{ $layout === 'thermal' ? 'btn-active' : '' }}">80mm</a>
             <a href="{{ route('shop.pos.receipt', ['sale' => $sale->id, 'layout' => 'a4']) }}"
-               class="btn {{ $layout === 'a4' ? 'btn-active' : '' }}">A4 Invoice</a>
+               class="btn {{ $layout === 'a4' ? 'btn-active' : '' }}">A4</a>
         </div>
         <div class="toolbar-group">
             <button type="button" onclick="window.print()" class="btn btn-honey">Print Bill</button>
@@ -245,7 +247,7 @@
 
         <div class="inner">
             <div class="shop-head">
-                @if ($shopLogoUrl)
+                @if (($showLogo ?? true) && $shopLogoUrl)
                     <img src="{{ $shopLogoUrl }}" alt="{{ $shop?->shop_name ?? $user->name }}" class="shop-logo" />
                 @endif
                 <h1 class="shop-name">{{ $shop?->shop_name ?? $user->name }}</h1>
@@ -346,11 +348,13 @@
                 @endif
             </div>
 
-            <div class="barcode-box">
-                <div class="barcode-wrap">{!! $barcodeSvg !!}</div>
-                <div class="barcode-text">{{ $sale->bill_number }}</div>
-                <div class="barcode-hint">Scan this barcode to verify bill or process returns</div>
-            </div>
+            @if ($showBarcode ?? true)
+                <div class="barcode-box">
+                    <div class="barcode-wrap">{!! $barcodeSvg !!}</div>
+                    <div class="barcode-text">{{ $sale->bill_number }}</div>
+                    <div class="barcode-hint">Scan this barcode to verify bill or process returns</div>
+                </div>
+            @endif
 
             @if ($sale->notes)
                 <div style="margin-top: 10px; font-size: 10.5px; color: #475569; text-align: center;">
@@ -359,7 +363,7 @@
             @endif
 
             <div class="footer">
-                <div class="thank-you">Thank you for shopping with us!</div>
+                <div class="thank-you">{{ $footerMessage ?? 'Thank you for shopping with us!' }}</div>
                 <div class="bee-foot">
                     <img src="{{ asset('images/bee2bix-logo.png') }}" alt="Bee2Bix" />
                     <span>&copy; 2026 Bee2Bix. All rights reserved.</span>

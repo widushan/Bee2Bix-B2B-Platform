@@ -26,6 +26,11 @@ import {
     playPosScanBeep,
 } from './barcodeUtils';
 import {
+    cleanBarcodeWithSettings,
+    useDeviceSettings,
+    useHardwareBarcodeScanner,
+} from './deviceSettings';
+import {
     ShopStockProduct,
     ShopStockSummary,
     formatLkr,
@@ -91,12 +96,14 @@ export function ShopStockTab({
     const [mergeTargetId, setMergeTargetId] = useState<string>('');
     const [savingMerge, setSavingMerge] = useState(false);
 
+    const [deviceSettings] = useDeviceSettings();
     const stockSearchRef = useRef<HTMLInputElement>(null);
     const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+    const noEnterTimerRef = useRef<number | null>(null);
 
     const filteredProducts = useMemo(() => {
         const q = search.trim().toLowerCase();
-        const cleanedQ = cleanBarcode(search);
+        const cleanedQ = cleanBarcodeWithSettings(search, deviceSettings);
         return products.filter((p) => {
             if (filter === 'low' && !p.is_low_stock) return false;
             if (filter === 'multi' && p.linked_distributors.length < 2) return false;
@@ -115,18 +122,20 @@ export function ShopStockTab({
                 )
             );
         });
-    }, [products, search, filter]);
+    }, [products, search, filter, deviceSettings]);
 
     const applyScannedStockBarcode = useCallback(
         (rawInput: string, notifyNotFound = false) => {
-            const cleaned = cleanBarcode(rawInput);
+            const cleaned = cleanBarcodeWithSettings(rawInput, deviceSettings);
             if (!cleaned) return;
 
             const now = Date.now();
             const qLower = cleaned.toLowerCase();
+            const dedupeMs = Math.max(0, Number(deviceSettings.scanner.dedupeWindowMs ?? 220));
             if (
+                dedupeMs > 0 &&
                 lastScanRef.current.code === qLower &&
-                now - lastScanRef.current.at < 450
+                now - lastScanRef.current.at < dedupeMs
             ) {
                 return;
             }
@@ -143,112 +152,80 @@ export function ShopStockTab({
             if (matched) {
                 lastScanRef.current = { code: qLower, at: now };
                 setExpandedId(matched.id);
-                playPosScanBeep(true);
+                if (deviceSettings.scanner.beepEnabled) {
+                    playPosScanBeep(true, deviceSettings.scanner.beepVolume);
+                }
                 showToast('success', `Found "${matched.name}" in My Shop Stock.`);
             } else if (notifyNotFound) {
-                playPosScanBeep(false);
+                if (deviceSettings.scanner.beepEnabled) {
+                    playPosScanBeep(false, deviceSettings.scanner.beepVolume);
+                }
                 showToast('error', `No stock product matched barcode "${cleaned}".`);
             }
         },
-        [products, showToast]
+        [products, deviceSettings, showToast]
     );
 
     const handleStockSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (e.key !== 'Enter' && e.key !== 'Tab') return;
-        const cleaned = cleanBarcode(search);
+        const isCtrlJ = e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'j';
+        const isEnter = e.key === 'Enter' || e.code === 'NumpadEnter' || isCtrlJ;
+        const isTab = e.key === 'Tab';
+        if (!isEnter && !isTab) return;
+
+        const liveVal = e.currentTarget.value;
+        const cleaned = cleanBarcodeWithSettings(liveVal, deviceSettings);
         if (!cleaned) return;
         e.preventDefault();
-        applyScannedStockBarcode(search, e.key === 'Enter');
+        if (noEnterTimerRef.current !== null) {
+            window.clearTimeout(noEnterTimerRef.current);
+            noEnterTimerRef.current = null;
+        }
+        applyScannedStockBarcode(liveVal, isEnter);
     };
 
     // No-Enter hardware barcode scanner support inside the My Stock search box
     useEffect(() => {
-        const cleaned = cleanBarcode(search);
-        if (cleaned.length < 6) return;
+        if (!deviceSettings.scanner.enabled) return;
+        const suffixMode = deviceSettings.scanner.suffixMode || 'auto';
+        if (suffixMode === 'enter' || suffixMode === 'tab') return;
+
+        const cleaned = cleanBarcodeWithSettings(search, deviceSettings);
+        const minLen = Math.max(4, deviceSettings.scanner.minBarcodeLength || 4);
+        if (cleaned.length < minLen) return;
 
         const exact = products.find((p) => matchesBarcode(p.barcode, cleaned));
         if (!exact) return;
 
-        const timer = window.setTimeout(() => {
+        const settleMs = Math.max(140, Math.min(280, (deviceSettings.scanner.maxKeystrokeGapMs || 140) + 40));
+        noEnterTimerRef.current = window.setTimeout(() => {
+            noEnterTimerRef.current = null;
             if (search !== cleaned) {
                 setSearch(cleaned);
             }
             if (expandedId !== exact.id) {
                 setExpandedId(exact.id);
-                playPosScanBeep(true);
-            }
-        }, 180);
-
-        return () => window.clearTimeout(timer);
-    }, [search, products, expandedId]);
-
-    // Global Hands-Free Hardware Barcode Scanner listener while viewing My Shop Stock
-    useEffect(() => {
-        let buffer = '';
-        let lastKeyTime = 0;
-        let flushTimer: number | null = null;
-
-        const flushBuffer = () => {
-            if (flushTimer !== null) {
-                window.clearTimeout(flushTimer);
-                flushTimer = null;
-            }
-            const raw = buffer;
-            buffer = '';
-            if (cleanBarcode(raw).length >= 6) {
-                applyScannedStockBarcode(raw, true);
-            }
-        };
-
-        const onWindowKeyDown = (e: KeyboardEvent) => {
-            if (moveProduct || editProduct || mergeOpen) return;
-            const target = e.target as HTMLElement | null;
-            const tag = target?.tagName?.toLowerCase();
-            if (
-                tag === 'input' ||
-                tag === 'textarea' ||
-                tag === 'select' ||
-                target?.isContentEditable
-            ) {
-                return;
-            }
-            if (e.ctrlKey || e.altKey || e.metaKey) return;
-
-            const now = Date.now();
-            if (e.key === 'Enter' || e.key === 'Tab') {
-                if (buffer.length >= 6) {
-                    e.preventDefault();
-                    flushBuffer();
-                } else {
-                    buffer = '';
+                if (deviceSettings.scanner.beepEnabled) {
+                    playPosScanBeep(true, deviceSettings.scanner.beepVolume);
                 }
-                return;
             }
+        }, settleMs);
 
-            if (e.key.length === 1) {
-                if (now - lastKeyTime > 85) {
-                    buffer = '';
-                }
-                buffer += e.key;
-                lastKeyTime = now;
-
-                if (flushTimer !== null) window.clearTimeout(flushTimer);
-                flushTimer = window.setTimeout(() => {
-                    if (buffer.length >= 8) {
-                        flushBuffer();
-                    } else {
-                        buffer = '';
-                    }
-                }, 140);
-            }
-        };
-
-        window.addEventListener('keydown', onWindowKeyDown);
         return () => {
-            window.removeEventListener('keydown', onWindowKeyDown);
-            if (flushTimer !== null) window.clearTimeout(flushTimer);
+            if (noEnterTimerRef.current !== null) {
+                window.clearTimeout(noEnterTimerRef.current);
+                noEnterTimerRef.current = null;
+            }
         };
-    }, [moveProduct, editProduct, mergeOpen, applyScannedStockBarcode]);
+    }, [search, products, expandedId, deviceSettings]);
+
+    // Global Hands-Free Capture-Phase Hardware Barcode Scanner listener while viewing My Shop Stock
+    useHardwareBarcodeScanner({
+        enabled: !moveProduct && !editProduct && !mergeOpen,
+        settings: deviceSettings,
+        onScan: (rawCode) => {
+            applyScannedStockBarcode(rawCode, true);
+        },
+    });
 
     const openMoveModal = (product: ShopStockProduct) => {
         setMoveProduct(product);

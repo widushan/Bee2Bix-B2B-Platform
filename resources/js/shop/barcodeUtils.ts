@@ -86,8 +86,9 @@ export function matchesBarcode(
 }
 
 /** Plays a crisp, subtle POS barcode scan confirmation beep via Web Audio API. */
-export function playPosScanBeep(success = true): void {
+export function playPosScanBeep(success = true, volume = 0.08): void {
     try {
+        if (volume <= 0) return;
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
         const ctx = new AudioCtx();
@@ -95,7 +96,7 @@ export function playPosScanBeep(success = true): void {
         const gain = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.value = success ? 1480 : 340;
-        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.setValueAtTime(Math.min(0.25, Math.max(0.01, volume)), ctx.currentTime);
         gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + (success ? 0.085 : 0.18));
         osc.connect(gain);
         gain.connect(ctx.destination);
