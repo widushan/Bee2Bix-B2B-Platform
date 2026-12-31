@@ -66,20 +66,29 @@ class ShopPosService
             foreach ($payload['items'] as $row) {
                 $pid = (int) $row['shop_product_id'];
                 $shopProduct = $lockedProducts[$pid];
-                $soldAsSubUnit = ! empty($row['sold_as_sub_unit']) && $shopProduct->hasSubUnit();
+                $soldAsPack = ! empty($row['sold_as_pack']) && $shopProduct->hasPackSale();
+                $soldAsSubUnit = ! $soldAsPack && ! empty($row['sold_as_sub_unit']) && $shopProduct->hasSubUnit();
 
                 $displayQty = round((float) $row['quantity'], 4);
-                $ratio = $soldAsSubUnit ? max(1.0, (float) $shopProduct->sub_units_per_unit) : 1.0;
-                $baseQty = $soldAsSubUnit ? round($displayQty / $ratio, 4) : $displayQty;
-                $unitLabel = $soldAsSubUnit
-                    ? trim((string) $shopProduct->sub_unit_name)
-                    : $shopProduct->resolvedBaseUnitLabel();
+                if ($soldAsPack) {
+                    $packRatio = max(1.0, (float) $shopProduct->units_per_pack);
+                    $baseQty = round($displayQty * $packRatio, 4);
+                    $unitLabel = trim((string) $shopProduct->pack_name);
+                } elseif ($soldAsSubUnit) {
+                    $ratio = max(1.0, (float) $shopProduct->sub_units_per_unit);
+                    $baseQty = round($displayQty / $ratio, 4);
+                    $unitLabel = trim((string) $shopProduct->sub_unit_name);
+                } else {
+                    $baseQty = $displayQty;
+                    $unitLabel = $shopProduct->resolvedBaseUnitLabel();
+                }
 
                 $requestedBaseByProduct[$pid] = round(($requestedBaseByProduct[$pid] ?? 0.0) + $baseQty, 4);
 
                 $resolvedLines[] = [
                     'product' => $shopProduct,
                     'sold_as_sub_unit' => $soldAsSubUnit,
+                    'sold_as_pack' => $soldAsPack,
                     'unit_label' => $unitLabel,
                     'display_qty' => $displayQty,
                     'base_qty' => $baseQty,
@@ -125,6 +134,7 @@ class ShopPosService
                     'barcode' => $shopProduct->barcode,
                     'product_name' => $shopProduct->name,
                     'sold_as_sub_unit' => $row['sold_as_sub_unit'],
+                    'sold_as_pack' => $row['sold_as_pack'],
                     'unit_label' => $row['unit_label'],
                     'quantity' => $qty,
                     'base_quantity' => $baseQty,

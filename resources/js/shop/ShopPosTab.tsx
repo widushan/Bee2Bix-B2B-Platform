@@ -31,6 +31,7 @@ interface BillLine {
     lineKey: string;
     product: PosProduct;
     soldAsSubUnit: boolean;
+    soldAsPack: boolean;
     unitLabel: string;
     quantity: number;
     unitPrice: number;
@@ -42,6 +43,14 @@ function hasSubUnitOption(product: PosProduct): boolean {
         Boolean(product.allow_sub_unit_sale) &&
         Boolean(product.sub_unit_name) &&
         Number(product.sub_units_per_unit || 1) > 1
+    );
+}
+
+function hasPackOption(product: PosProduct): boolean {
+    return (
+        Boolean(product.allow_pack_sale) &&
+        Boolean(product.pack_name) &&
+        Number(product.units_per_pack || 1) > 1
     );
 }
 
@@ -104,27 +113,40 @@ export function ShopPosTab({
         let used = 0;
         for (const l of sourceLines) {
             if (l.product.id !== productId || l.lineKey === excludeLineKey) continue;
-            const ratio = l.soldAsSubUnit
-                ? Math.max(1, Number(l.product.sub_units_per_unit || 1))
-                : 1;
-            used += l.quantity / ratio;
+            if (l.soldAsPack) {
+                const packRatio = Math.max(1, Number(l.product.units_per_pack || 1));
+                used += l.quantity * packRatio;
+            } else if (l.soldAsSubUnit) {
+                const ratio = Math.max(1, Number(l.product.sub_units_per_unit || 1));
+                used += l.quantity / ratio;
+            } else {
+                used += l.quantity;
+            }
         }
         return used;
     };
 
-    const addProductToBill = (product: PosProduct, soldAsSubUnit = false) => {
+    const addProductToBill = (
+        product: PosProduct,
+        soldAsSubUnit = false,
+        soldAsPack = false
+    ) => {
         if (product.stock_quantity <= 0) {
             showToast('error', `${product.name} is currently out of stock.`);
             return;
         }
 
-        const useSub = soldAsSubUnit && hasSubUnitOption(product);
-        const lineKey = `${product.id}:${useSub ? 'sub' : 'main'}`;
-        const ratio = useSub ? Math.max(1, Number(product.sub_units_per_unit || 1)) : 1;
-        const unitLabel = useSub
-            ? product.sub_unit_name || 'Sub'
-            : product.base_unit_label || 'Unit';
-        const stepBase = 1 / ratio;
+        const usePack = soldAsPack && hasPackOption(product);
+        const useSub = !usePack && soldAsSubUnit && hasSubUnitOption(product);
+        const lineKey = `${product.id}:${usePack ? 'pack' : useSub ? 'sub' : 'main'}`;
+        const packRatio = usePack ? Math.max(1, Number(product.units_per_pack || 1)) : 1;
+        const subRatio = useSub ? Math.max(1, Number(product.sub_units_per_unit || 1)) : 1;
+        const unitLabel = usePack
+            ? product.pack_name || 'Box'
+            : useSub
+              ? product.sub_unit_name || 'Sub'
+              : product.base_unit_label || 'Unit';
+        const stepBase = usePack ? packRatio : 1 / subRatio;
 
         const currentBaseUsed = getProductBaseUsedInBill(product.id);
         if (currentBaseUsed + stepBase > product.stock_quantity + 0.0005) {
@@ -145,25 +167,30 @@ export function ShopPosTab({
             return;
         }
 
-        const defaultPrice = useSub
-            ? Number(product.sub_unit_retail_price || 0) > 0
-                ? Number(product.sub_unit_retail_price)
-                : Math.round(
-                      ((product.retail_price > 0
-                          ? product.retail_price
-                          : product.last_buying_cost) /
-                          ratio) *
-                          100
-                  ) / 100
-            : product.retail_price > 0
-              ? product.retail_price
-              : product.last_buying_cost;
+        const basePrice =
+            product.retail_price > 0 ? product.retail_price : product.last_buying_cost;
+
+        const defaultPrice = usePack
+            ? Number(product.pack_retail_price || 0) > 0
+                ? Number(product.pack_retail_price)
+                : Math.round(basePrice * packRatio * 100) / 100
+            : useSub
+              ? Number(product.sub_unit_retail_price || 0) > 0
+                  ? Number(product.sub_unit_retail_price)
+                  : Math.round((basePrice / subRatio) * 100) / 100
+              : basePrice;
 
         const defaultDiscPerItem = Math.min(
             defaultPrice,
             Math.max(
                 0,
-                Number(useSub ? product.sub_unit_discount || 0 : product.discount_per_item || 0)
+                Number(
+                    usePack
+                        ? product.pack_discount || 0
+                        : useSub
+                          ? product.sub_unit_discount || 0
+                          : product.discount_per_item || 0
+                )
             )
         );
 
@@ -173,6 +200,7 @@ export function ShopPosTab({
                 lineKey,
                 product,
                 soldAsSubUnit: useSub,
+                soldAsPack: usePack,
                 unitLabel,
                 quantity: 1,
                 unitPrice: defaultPrice,
@@ -353,11 +381,19 @@ export function ShopPosTab({
                     line.lineKey,
                     prev
                 );
-                const maxAllowedQty = Math.max(
-                    0.001,
-                    Math.round((line.product.stock_quantity - otherBaseUsed) * ratio * 1000) /
-                        1000
-                );
+                const remainingBase = Math.max(0, line.product.stock_quantity - otherBaseUsed);
+                const maxAllowedQty = line.soldAsPack
+                    ? Math.max(
+                          1,
+                          Math.floor(
+                              (remainingBase + 0.0005) /
+                                  Math.max(1, Number(line.product.units_per_pack || 1))
+                          )
+                      )
+                    : Math.max(
+                          0.001,
+                          Math.round(remainingBase * ratio * 1000) / 1000
+                      );
 
                 const nextQty =
                     patch.quantity !== undefined
@@ -457,6 +493,7 @@ export function ShopPosTab({
                 items: lines.map((l) => ({
                     shop_product_id: l.product.id,
                     sold_as_sub_unit: l.soldAsSubUnit,
+                    sold_as_pack: l.soldAsPack,
                     quantity: l.quantity,
                     unit_price: l.unitPrice,
                     discount_amount: Math.round(l.discountPerItem * l.quantity * 100) / 100,
@@ -547,17 +584,29 @@ export function ShopPosTab({
                             {filteredProducts.map((product) => {
                                 const outOfStock = product.stock_quantity <= 0;
                                 const subEnabled = hasSubUnitOption(product);
+                                const packEnabled = !subEnabled && hasPackOption(product);
+                                const dualOption = subEnabled || packEnabled;
                                 const mainInBill = lines.find(
                                     (l) => l.lineKey === `${product.id}:main`
                                 );
                                 const subInBill = lines.find(
                                     (l) => l.lineKey === `${product.id}:sub`
                                 );
-                                const anyInBill = Boolean(mainInBill || subInBill);
+                                const packInBill = lines.find(
+                                    (l) => l.lineKey === `${product.id}:pack`
+                                );
+                                const anyInBill = Boolean(mainInBill || subInBill || packInBill);
                                 const priceDisplay =
                                     product.retail_price > 0
                                         ? product.retail_price
                                         : product.last_buying_cost;
+                                const packUnits = Math.max(1, Number(product.units_per_pack || 1));
+                                const packPriceDisplay =
+                                    Number(product.pack_retail_price || 0) > 0
+                                        ? Number(product.pack_retail_price)
+                                        : Math.round(priceDisplay * packUnits * 100) / 100;
+                                const canSellPack =
+                                    !outOfStock && product.stock_quantity + 0.0005 >= packUnits;
                                 const baseLabel = product.base_unit_label || 'Unit';
 
                                 return (
@@ -594,7 +643,7 @@ export function ShopPosTab({
                                                               : 'bg-emerald-50 text-emerald-700'
                                                     }`}
                                                 >
-                                                    {subEnabled && product.stock_breakdown
+                                                    {dualOption && product.stock_breakdown
                                                         ? product.stock_breakdown
                                                         : isKgOrLitreProduct(product)
                                                           ? `${formatQty(product.stock_quantity)} ${baseLabel}`
@@ -625,7 +674,7 @@ export function ShopPosTab({
                                                 <div>
                                                     <div className="font-heading text-sm font-extrabold text-navy">
                                                         {formatLkr(priceDisplay)}
-                                                        {(subEnabled || isKgOrLitreProduct(product)) && (
+                                                        {(dualOption || isKgOrLitreProduct(product)) && (
                                                             <span className="text-[10px] font-normal text-navy/60">
                                                                 {' '}/ {baseLabel}
                                                             </span>
@@ -634,6 +683,10 @@ export function ShopPosTab({
                                                     {subEnabled ? (
                                                         <div className="text-[10px] font-bold text-sky-700">
                                                             {formatLkr(product.sub_unit_retail_price ?? 0)} / {product.sub_unit_name}
+                                                        </div>
+                                                    ) : packEnabled ? (
+                                                        <div className="text-[10px] font-bold text-amber-700">
+                                                            {formatLkr(packPriceDisplay)} / {product.pack_name} ({formatQty(packUnits)})
                                                         </div>
                                                     ) : product.discount_per_item > 0 ? (
                                                         <div className="text-[9.5px] font-bold text-emerald-700">
@@ -646,11 +699,11 @@ export function ShopPosTab({
                                                     ) : null}
                                                 </div>
 
-                                                {!subEnabled && (
+                                                {!dualOption && (
                                                     <button
                                                         type="button"
                                                         disabled={outOfStock}
-                                                        onClick={() => addProductToBill(product, false)}
+                                                        onClick={() => addProductToBill(product, false, false)}
                                                         className="flex h-7 min-w-[28px] items-center justify-center rounded-lg bg-navy px-2 font-heading text-[11px] font-extrabold text-honey hover:bg-honey hover:text-navy-dark transition disabled:opacity-40"
                                                     >
                                                         {mainInBill ? `×${formatQty(mainInBill.quantity)}` : <Plus className="h-3.5 w-3.5" />}
@@ -663,7 +716,7 @@ export function ShopPosTab({
                                                     <button
                                                         type="button"
                                                         disabled={outOfStock}
-                                                        onClick={() => addProductToBill(product, false)}
+                                                        onClick={() => addProductToBill(product, false, false)}
                                                         className="rounded-lg bg-navy px-2 py-1.5 font-heading text-[10.5px] font-bold text-white hover:bg-navy-light disabled:opacity-40"
                                                     >
                                                         + {baseLabel}
@@ -672,11 +725,34 @@ export function ShopPosTab({
                                                     <button
                                                         type="button"
                                                         disabled={outOfStock}
-                                                        onClick={() => addProductToBill(product, true)}
+                                                        onClick={() => addProductToBill(product, true, false)}
                                                         className="rounded-lg bg-honey px-2 py-1.5 font-heading text-[10.5px] font-extrabold text-navy-dark hover:bg-honey-light disabled:opacity-40"
                                                     >
                                                         + {product.sub_unit_name}
                                                         {subInBill ? ` (${formatQty(subInBill.quantity)})` : ''}
+                                                    </button>
+                                                </div>
+                                            )}
+
+                                            {packEnabled && (
+                                                <div className="grid grid-cols-2 gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        disabled={outOfStock}
+                                                        onClick={() => addProductToBill(product, false, false)}
+                                                        className="rounded-lg bg-navy px-2 py-1.5 font-heading text-[10.5px] font-bold text-white hover:bg-navy-light disabled:opacity-40"
+                                                    >
+                                                        + {baseLabel}
+                                                        {mainInBill ? ` (${formatQty(mainInBill.quantity)})` : ''}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={!canSellPack}
+                                                        onClick={() => addProductToBill(product, false, true)}
+                                                        className="rounded-lg bg-honey px-2 py-1.5 font-heading text-[10.5px] font-extrabold text-navy-dark hover:bg-honey-light disabled:opacity-40"
+                                                    >
+                                                        + {product.pack_name}
+                                                        {packInBill ? ` (${formatQty(packInBill.quantity)})` : ''}
                                                     </button>
                                                 </div>
                                             )}

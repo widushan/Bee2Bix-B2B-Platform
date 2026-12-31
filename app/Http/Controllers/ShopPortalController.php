@@ -1344,6 +1344,11 @@ class ShopPortalController extends Controller
                 'sub_units_per_unit' => (float) $sp->sub_units_per_unit,
                 'sub_unit_retail_price' => (float) $sp->sub_unit_retail_price,
                 'sub_unit_discount' => (float) $sp->sub_unit_discount,
+                'allow_pack_sale' => (bool) $sp->allow_pack_sale,
+                'pack_name' => $sp->pack_name,
+                'units_per_pack' => (float) $sp->units_per_pack,
+                'pack_retail_price' => (float) $sp->pack_retail_price,
+                'pack_discount' => (float) $sp->pack_discount,
                 'profit_per_unit' => $retailPrice > 0 ? round($netRetailPrice - $lastCost, 2) : null,
                 'low_stock_alert' => $lowAlert,
                 'is_low_stock' => $stockQty <= $lowAlert,
@@ -1418,6 +1423,11 @@ class ShopPortalController extends Controller
             'sub_units_per_unit' => ['nullable', 'numeric', 'min:1'],
             'sub_unit_retail_price' => ['nullable', 'numeric', 'min:0'],
             'sub_unit_discount' => ['nullable', 'numeric', 'min:0'],
+            'allow_pack_sale' => ['nullable', 'boolean'],
+            'pack_name' => ['nullable', 'required_if:allow_pack_sale,true,1', 'string', 'max:40'],
+            'units_per_pack' => ['nullable', 'numeric', 'min:1'],
+            'pack_retail_price' => ['nullable', 'numeric', 'min:0'],
+            'pack_discount' => ['nullable', 'numeric', 'min:0'],
             'low_stock_alert' => ['required', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
@@ -1436,6 +1446,13 @@ class ShopPortalController extends Controller
             ? round(min($subUnitPrice > 0 ? $subUnitPrice : PHP_FLOAT_MAX, max(0, (float) ($validated['sub_unit_discount'] ?? 0))), 2)
             : 0.0;
 
+        $allowPack = (bool) ($validated['allow_pack_sale'] ?? false);
+        $unitsPerPack = $allowPack ? max(2.0, round((float) ($validated['units_per_pack'] ?? 1), 2)) : 1.0;
+        $packRetailPrice = $allowPack ? round(max(0, (float) ($validated['pack_retail_price'] ?? 0)), 2) : 0.0;
+        $packDiscount = $allowPack
+            ? round(min($packRetailPrice > 0 ? $packRetailPrice : PHP_FLOAT_MAX, max(0, (float) ($validated['pack_discount'] ?? 0))), 2)
+            : 0.0;
+
         $shopProduct->update([
             'name' => trim($validated['name']),
             'product_code' => $productCode,
@@ -1448,6 +1465,11 @@ class ShopPortalController extends Controller
             'sub_units_per_unit' => $subUnitsPerUnit,
             'sub_unit_retail_price' => $subUnitPrice,
             'sub_unit_discount' => $subUnitDiscount,
+            'allow_pack_sale' => $allowPack,
+            'pack_name' => $allowPack && filled($validated['pack_name'] ?? null) ? trim((string) $validated['pack_name']) : null,
+            'units_per_pack' => $unitsPerPack,
+            'pack_retail_price' => $packRetailPrice,
+            'pack_discount' => $packDiscount,
             'low_stock_alert' => round((float) $validated['low_stock_alert'], 2),
             'notes' => $validated['notes'] ?? null,
         ]);

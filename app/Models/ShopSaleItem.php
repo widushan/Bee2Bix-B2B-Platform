@@ -14,6 +14,7 @@ class ShopSaleItem extends Model
         'barcode',
         'product_name',
         'sold_as_sub_unit',
+        'sold_as_pack',
         'unit_label',
         'quantity',
         'base_quantity',
@@ -29,6 +30,7 @@ class ShopSaleItem extends Model
     {
         return [
             'sold_as_sub_unit' => 'boolean',
+            'sold_as_pack' => 'boolean',
             'quantity' => 'decimal:4',
             'base_quantity' => 'decimal:4',
             'unit_price' => 'decimal:2',

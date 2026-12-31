@@ -439,6 +439,10 @@ class ShopInventoryService
             ? $distProduct->images[0]
             : null;
 
+        $packType = strtolower(trim((string) ($distProduct?->selling_packaging_type ?? 'unit')));
+        $itemsPerPack = (float) ($distProduct?->items_per_pack ?? 1);
+        $autoPackEnabled = $packType !== '' && $packType !== 'unit' && $itemsPerPack > 1.0;
+
         $shopProduct = ShopProduct::create([
             'user_id' => $userId,
             'barcode' => $barcode,
@@ -447,9 +451,15 @@ class ShopInventoryService
             'category_name' => $distProduct?->category?->name,
             'brand_name' => $distProduct?->brand?->name,
             'size_with_dimension' => $distProduct?->size_with_dimension ?: null,
+            'base_unit_label' => $autoPackEnabled ? 'Unit' : null,
             'image' => $primaryImage,
             'stock_quantity' => 0,
             'retail_price' => 0,
+            'allow_pack_sale' => $autoPackEnabled,
+            'pack_name' => $autoPackEnabled ? ucfirst($packType) : null,
+            'units_per_pack' => $autoPackEnabled ? round($itemsPerPack, 2) : 1,
+            'pack_retail_price' => 0,
+            'pack_discount' => 0,
             'last_buying_cost' => $netUnitCost,
             'low_stock_alert' => 5,
         ]);

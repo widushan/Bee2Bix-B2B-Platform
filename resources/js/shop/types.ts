@@ -265,6 +265,11 @@ export interface ShopStockProduct {
     sub_units_per_unit?: number;
     sub_unit_retail_price?: number;
     sub_unit_discount?: number;
+    allow_pack_sale?: boolean;
+    pack_name?: string | null;
+    units_per_pack?: number;
+    pack_retail_price?: number;
+    pack_discount?: number;
     profit_per_unit: number | null;
     low_stock_alert: number;
     is_low_stock: boolean;
@@ -302,6 +307,11 @@ export interface PosProduct {
     sub_units_per_unit?: number;
     sub_unit_retail_price?: number;
     sub_unit_discount?: number;
+    allow_pack_sale?: boolean;
+    pack_name?: string | null;
+    units_per_pack?: number;
+    pack_retail_price?: number;
+    pack_discount?: number;
     last_buying_cost: number;
     low_stock_alert: number;
 }
@@ -313,6 +323,7 @@ export interface PosSaleItemRecord {
     barcode: string | null;
     product_name: string;
     sold_as_sub_unit?: boolean;
+    sold_as_pack?: boolean;
     unit_label?: string;
     quantity: number;
     unit_price: number;

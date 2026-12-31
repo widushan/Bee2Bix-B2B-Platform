@@ -36,6 +36,11 @@ class ShopProduct extends Model
         'sub_units_per_unit',
         'sub_unit_retail_price',
         'sub_unit_discount',
+        'allow_pack_sale',
+        'pack_name',
+        'units_per_pack',
+        'pack_retail_price',
+        'pack_discount',
         'last_buying_cost',
         'low_stock_alert',
         'notes',
@@ -51,6 +56,10 @@ class ShopProduct extends Model
             'sub_units_per_unit' => 'decimal:2',
             'sub_unit_retail_price' => 'decimal:2',
             'sub_unit_discount' => 'decimal:2',
+            'allow_pack_sale' => 'boolean',
+            'units_per_pack' => 'decimal:2',
+            'pack_retail_price' => 'decimal:2',
+            'pack_discount' => 'decimal:2',
             'last_buying_cost' => 'decimal:2',
             'low_stock_alert' => 'decimal:2',
         ];
@@ -92,10 +101,27 @@ class ShopProduct extends Model
             && (float) $this->sub_units_per_unit > 1.0;
     }
 
+    public function hasPackSale(): bool
+    {
+        return (bool) $this->allow_pack_sale
+            && filled($this->pack_name)
+            && (float) $this->units_per_pack > 1.0;
+    }
+
     public function resolvedBaseUnitLabel(): string
     {
         if (filled($this->base_unit_label)) {
-            return trim((string) $this->base_unit_label);
+            $trimmed = trim((string) $this->base_unit_label);
+            // Avoid duplicate label like "9 Box + 28 box" when selling by Pack/Box on top of unit stock
+            if ($this->hasPackSale() && strcasecmp($trimmed, trim((string) $this->pack_name)) === 0) {
+                return 'Unit';
+            }
+
+            return $trimmed;
+        }
+
+        if ($this->hasPackSale()) {
+            return 'Unit';
         }
 
         $sizeDim = trim((string) ($this->size_with_dimension ?? ''));
@@ -131,6 +157,29 @@ class ShopProduct extends Model
             }
 
             return "0 {$baseLabel}";
+        }
+
+        if ($this->hasPackSale()) {
+            $packSize = (float) $this->units_per_pack;
+            $packLabel = trim((string) $this->pack_name);
+            $wholePacks = $packSize > 0 ? (int) floor(($stock + 0.0001) / $packSize) : 0;
+            $remUnits = round($stock - ($wholePacks * $packSize), 3);
+            if ($remUnits < 0.001) {
+                $remUnits = 0.0;
+            }
+            $remFmt = rtrim(rtrim(number_format($remUnits, 3, '.', ''), '0'), '.');
+
+            if ($wholePacks > 0 && $remUnits > 0) {
+                return "{$wholePacks} {$packLabel} + {$remFmt} {$baseLabel}";
+            }
+            if ($wholePacks > 0) {
+                return "{$wholePacks} {$packLabel}";
+            }
+            if ($remUnits > 0) {
+                return "{$remFmt} {$baseLabel}";
+            }
+
+            return "0 {$packLabel}";
         }
 
         $fmt = rtrim(rtrim(number_format($stock, 3, '.', ''), '0'), '.');

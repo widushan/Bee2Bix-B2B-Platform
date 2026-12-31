@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import {
     AlertTriangle,
@@ -16,11 +16,15 @@ import {
     Package,
     RefreshCw,
     Save,
-    Search,
     ShoppingBag,
     Tag,
     X,
 } from 'lucide-react';
+import {
+    cleanBarcode,
+    matchesBarcode,
+    playPosScanBeep,
+} from './barcodeUtils';
 import {
     ShopStockProduct,
     ShopStockSummary,
@@ -72,6 +76,11 @@ export function ShopStockTab({
     const [editSubUnitsPerUnit, setEditSubUnitsPerUnit] = useState('12');
     const [editSubUnitPrice, setEditSubUnitPrice] = useState('0');
     const [editSubUnitDiscount, setEditSubUnitDiscount] = useState('0');
+    const [editAllowPack, setEditAllowPack] = useState(false);
+    const [editPackName, setEditPackName] = useState('Box');
+    const [editUnitsPerPack, setEditUnitsPerPack] = useState('30');
+    const [editPackPrice, setEditPackPrice] = useState('0');
+    const [editPackDiscount, setEditPackDiscount] = useState('0');
     const [editLowAlert, setEditLowAlert] = useState('5');
     const [editNotes, setEditNotes] = useState('');
     const [savingEdit, setSavingEdit] = useState(false);
@@ -82,8 +91,12 @@ export function ShopStockTab({
     const [mergeTargetId, setMergeTargetId] = useState<string>('');
     const [savingMerge, setSavingMerge] = useState(false);
 
+    const stockSearchRef = useRef<HTMLInputElement>(null);
+    const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+
     const filteredProducts = useMemo(() => {
         const q = search.trim().toLowerCase();
+        const cleanedQ = cleanBarcode(search);
         return products.filter((p) => {
             if (filter === 'low' && !p.is_low_stock) return false;
             if (filter === 'multi' && p.linked_distributors.length < 2) return false;
@@ -94,6 +107,7 @@ export function ShopStockTab({
                 p.name.toLowerCase().includes(q) ||
                 (p.product_code || '').toLowerCase().includes(q) ||
                 (p.barcode || '').toLowerCase().includes(q) ||
+                (cleanedQ.length >= 4 && matchesBarcode(p.barcode, cleanedQ)) ||
                 (p.brand_name || '').toLowerCase().includes(q) ||
                 (p.category_name || '').toLowerCase().includes(q) ||
                 p.linked_distributors.some((d) =>
@@ -102,6 +116,139 @@ export function ShopStockTab({
             );
         });
     }, [products, search, filter]);
+
+    const applyScannedStockBarcode = useCallback(
+        (rawInput: string, notifyNotFound = false) => {
+            const cleaned = cleanBarcode(rawInput);
+            if (!cleaned) return;
+
+            const now = Date.now();
+            const qLower = cleaned.toLowerCase();
+            if (
+                lastScanRef.current.code === qLower &&
+                now - lastScanRef.current.at < 450
+            ) {
+                return;
+            }
+
+            const matched = products.find(
+                (p) =>
+                    matchesBarcode(p.barcode, cleaned) ||
+                    (p.product_code && p.product_code.trim().toLowerCase() === qLower)
+            );
+
+            setFilter('all');
+            setSearch(cleaned);
+
+            if (matched) {
+                lastScanRef.current = { code: qLower, at: now };
+                setExpandedId(matched.id);
+                playPosScanBeep(true);
+                showToast('success', `Found "${matched.name}" in My Shop Stock.`);
+            } else if (notifyNotFound) {
+                playPosScanBeep(false);
+                showToast('error', `No stock product matched barcode "${cleaned}".`);
+            }
+        },
+        [products, showToast]
+    );
+
+    const handleStockSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (e.key !== 'Enter' && e.key !== 'Tab') return;
+        const cleaned = cleanBarcode(search);
+        if (!cleaned) return;
+        e.preventDefault();
+        applyScannedStockBarcode(search, e.key === 'Enter');
+    };
+
+    // No-Enter hardware barcode scanner support inside the My Stock search box
+    useEffect(() => {
+        const cleaned = cleanBarcode(search);
+        if (cleaned.length < 6) return;
+
+        const exact = products.find((p) => matchesBarcode(p.barcode, cleaned));
+        if (!exact) return;
+
+        const timer = window.setTimeout(() => {
+            if (search !== cleaned) {
+                setSearch(cleaned);
+            }
+            if (expandedId !== exact.id) {
+                setExpandedId(exact.id);
+                playPosScanBeep(true);
+            }
+        }, 180);
+
+        return () => window.clearTimeout(timer);
+    }, [search, products, expandedId]);
+
+    // Global Hands-Free Hardware Barcode Scanner listener while viewing My Shop Stock
+    useEffect(() => {
+        let buffer = '';
+        let lastKeyTime = 0;
+        let flushTimer: number | null = null;
+
+        const flushBuffer = () => {
+            if (flushTimer !== null) {
+                window.clearTimeout(flushTimer);
+                flushTimer = null;
+            }
+            const raw = buffer;
+            buffer = '';
+            if (cleanBarcode(raw).length >= 6) {
+                applyScannedStockBarcode(raw, true);
+            }
+        };
+
+        const onWindowKeyDown = (e: KeyboardEvent) => {
+            if (moveProduct || editProduct || mergeOpen) return;
+            const target = e.target as HTMLElement | null;
+            const tag = target?.tagName?.toLowerCase();
+            if (
+                tag === 'input' ||
+                tag === 'textarea' ||
+                tag === 'select' ||
+                target?.isContentEditable
+            ) {
+                return;
+            }
+            if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+            const now = Date.now();
+            if (e.key === 'Enter' || e.key === 'Tab') {
+                if (buffer.length >= 6) {
+                    e.preventDefault();
+                    flushBuffer();
+                } else {
+                    buffer = '';
+                }
+                return;
+            }
+
+            if (e.key.length === 1) {
+                if (now - lastKeyTime > 85) {
+                    buffer = '';
+                }
+                buffer += e.key;
+                lastKeyTime = now;
+
+                if (flushTimer !== null) window.clearTimeout(flushTimer);
+                flushTimer = window.setTimeout(() => {
+                    if (buffer.length >= 8) {
+                        flushBuffer();
+                    } else {
+                        buffer = '';
+                    }
+                }, 140);
+            }
+        };
+
+        window.addEventListener('keydown', onWindowKeyDown);
+        return () => {
+            window.removeEventListener('keydown', onWindowKeyDown);
+            if (flushTimer !== null) window.clearTimeout(flushTimer);
+        };
+    }, [moveProduct, editProduct, mergeOpen, applyScannedStockBarcode]);
 
     const openMoveModal = (product: ShopStockProduct) => {
         setMoveProduct(product);
@@ -128,6 +275,15 @@ export function ShopStockTab({
         );
         setEditSubUnitPrice(String(product.sub_unit_retail_price || 0));
         setEditSubUnitDiscount(String(product.sub_unit_discount || 0));
+        setEditAllowPack(Boolean(product.allow_pack_sale));
+        setEditPackName(product.pack_name || 'Box');
+        setEditUnitsPerPack(
+            product.units_per_pack && product.units_per_pack > 1
+                ? String(product.units_per_pack)
+                : '30'
+        );
+        setEditPackPrice(String(product.pack_retail_price || 0));
+        setEditPackDiscount(String(product.pack_discount || 0));
         setEditLowAlert(String(product.low_stock_alert ?? 5));
         setEditNotes(product.notes || '');
     };
@@ -191,6 +347,11 @@ export function ShopStockTab({
                 sub_units_per_unit: editAllowSubUnit ? Number(editSubUnitsPerUnit || 12) : 1,
                 sub_unit_retail_price: editAllowSubUnit ? Number(editSubUnitPrice || 0) : 0,
                 sub_unit_discount: editAllowSubUnit ? Number(editSubUnitDiscount || 0) : 0,
+                allow_pack_sale: editAllowPack,
+                pack_name: editAllowPack ? editPackName.trim() : null,
+                units_per_pack: editAllowPack ? Number(editUnitsPerPack || 12) : 1,
+                pack_retail_price: editAllowPack ? Number(editPackPrice || 0) : 0,
+                pack_discount: editAllowPack ? Number(editPackDiscount || 0) : 0,
                 low_stock_alert: Number(editLowAlert || 0),
                 notes: editNotes.trim() || null,
             });
@@ -343,14 +504,29 @@ export function ShopStockTab({
             {/* Search & Filter Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-navy/10 bg-white p-3.5 shadow-xs">
                 <div className="relative flex-1 min-w-[220px]">
-                    <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/45" />
+                    <Barcode className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-honey-dark" />
                     <input
+                        ref={stockSearchRef}
                         type="text"
+                        autoComplete="off"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Search by product name, shop code, barcode, brand, or distributor..."
-                        className="w-full rounded-xl border border-navy/15 bg-[#F8FAFC] py-2 pl-10 pr-3 text-sm text-navy outline-none focus:border-honey focus:bg-white"
+                        onKeyDown={handleStockSearchKeyDown}
+                        placeholder="Scan product barcode (Auto-Enter or No-Enter), type shop code, or search..."
+                        className="w-full rounded-xl border border-navy/15 bg-[#F8FAFC] py-2 pl-10 pr-9 text-sm text-navy outline-none focus:border-honey focus:bg-white"
                     />
+                    {search && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setSearch('');
+                                stockSearchRef.current?.focus();
+                            }}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1 text-navy/45 hover:bg-light-grey hover:text-navy"
+                        >
+                            <X className="h-3.5 w-3.5" />
+                        </button>
+                    )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                     {(
@@ -999,9 +1175,17 @@ export function ShopStockTab({
                                     </label>
                                     <input
                                         type="text"
+                                        autoComplete="off"
                                         value={editBarcode}
                                         onChange={(e) => setEditBarcode(e.target.value)}
-                                        placeholder="Optional factory barcode"
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                setEditBarcode((prev) => cleanBarcode(prev));
+                                            }
+                                        }}
+                                        onBlur={() => setEditBarcode((prev) => cleanBarcode(prev))}
+                                        placeholder="Scan or type factory barcode"
                                         className="w-full rounded-xl border border-navy/15 px-3 py-2 text-sm text-navy outline-none focus:border-honey"
                                     />
                                 </div>
@@ -1059,7 +1243,10 @@ export function ShopStockTab({
                                         <input
                                             type="checkbox"
                                             checked={editAllowSubUnit}
-                                            onChange={(e) => setEditAllowSubUnit(e.target.checked)}
+                                            onChange={(e) => {
+                                                setEditAllowSubUnit(e.target.checked);
+                                                if (e.target.checked) setEditAllowPack(false);
+                                            }}
                                             className="h-4 w-4 rounded accent-navy"
                                         />
                                         <span className="font-heading text-xs font-extrabold text-navy">
@@ -1167,6 +1354,116 @@ export function ShopStockTab({
                                                     step="0.01"
                                                     value={editSubUnitDiscount}
                                                     onChange={(e) => setEditSubUnitDiscount(e.target.value)}
+                                                    className="w-full rounded-lg border border-navy/15 bg-white px-2.5 py-1.5 text-xs font-bold text-navy outline-none focus:border-honey"
+                                                />
+                                            </div>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+
+                            {/* Sell by Full Pack / Box / Case Configuration */}
+                            <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 space-y-3">
+                                <label className="flex items-center gap-2 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={editAllowPack}
+                                        onChange={(e) => {
+                                            setEditAllowPack(e.target.checked);
+                                            if (e.target.checked) {
+                                                setEditAllowSubUnit(false);
+                                                if (!editBaseUnitLabel || editBaseUnitLabel.toLowerCase() === editPackName.toLowerCase()) {
+                                                    setEditBaseUnitLabel('Unit');
+                                                }
+                                            }
+                                        }}
+                                        className="h-4 w-4 rounded accent-navy"
+                                    />
+                                    <span className="font-heading text-xs font-extrabold text-navy">
+                                        Sell by Full Box / Pack at POS (e.g. Unit &amp; Full Box of 30)
+                                    </span>
+                                </label>
+
+                                {editAllowPack && (
+                                    <>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {[
+                                                ['Box', '30'],
+                                                ['Box', '12'],
+                                                ['Case', '24'],
+                                                ['Pack', '10'],
+                                            ].map(([label, qty]) => (
+                                                <button
+                                                    key={`${label}-${qty}`}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setEditBaseUnitLabel('Unit');
+                                                        setEditPackName(label);
+                                                        setEditUnitsPerPack(qty);
+                                                        const unitP = Number(editRetailPrice || 0);
+                                                        if (unitP > 0 && Number(editPackPrice || 0) <= 0) {
+                                                            setEditPackPrice(String(Math.round(unitP * Number(qty) * 100) / 100));
+                                                        }
+                                                    }}
+                                                    className="rounded-lg border border-amber-200 bg-white px-2 py-1 text-[10px] font-bold text-navy hover:border-honey"
+                                                >
+                                                    Preset: {label} ({qty} units)
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                                            <div>
+                                                <label className="mb-1 block text-[10px] font-bold uppercase text-navy/70">
+                                                    Pack Name *
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    required={editAllowPack}
+                                                    value={editPackName}
+                                                    onChange={(e) => setEditPackName(e.target.value)}
+                                                    placeholder="Box"
+                                                    className="w-full rounded-lg border border-navy/15 bg-white px-2.5 py-1.5 text-xs font-bold text-navy outline-none focus:border-honey"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="mb-1 block text-[10px] font-bold uppercase text-navy/70">
+                                                    Units / {editPackName || 'Pack'} *
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    required={editAllowPack}
+                                                    min="2"
+                                                    step="1"
+                                                    value={editUnitsPerPack}
+                                                    onChange={(e) => setEditUnitsPerPack(e.target.value)}
+                                                    className="w-full rounded-lg border border-navy/15 bg-white px-2.5 py-1.5 text-xs font-bold text-navy outline-none focus:border-honey"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="mb-1 block text-[10px] font-bold uppercase text-navy/70">
+                                                    Price / {editPackName || 'Pack'}
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    value={editPackPrice}
+                                                    onChange={(e) => setEditPackPrice(e.target.value)}
+                                                    placeholder="Auto (Unit × Qty)"
+                                                    className="w-full rounded-lg border border-navy/15 bg-white px-2.5 py-1.5 text-xs font-bold text-navy outline-none focus:border-honey"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="mb-1 block text-[10px] font-bold uppercase text-navy/70">
+                                                    Disc / {editPackName || 'Pack'}
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    value={editPackDiscount}
+                                                    onChange={(e) => setEditPackDiscount(e.target.value)}
                                                     className="w-full rounded-lg border border-navy/15 bg-white px-2.5 py-1.5 text-xs font-bold text-navy outline-none focus:border-honey"
                                                 />
                                             </div>
