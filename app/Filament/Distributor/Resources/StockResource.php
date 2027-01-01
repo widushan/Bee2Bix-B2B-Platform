@@ -7,6 +7,7 @@ use App\Filament\Distributor\Resources\StockResource\RelationManagers\StockBatch
 use App\Models\Product;
 use App\Support\BarcodeNormalizer;
 use App\Support\Bee2BixConstants;
+use App\Support\ExpiryTrackerHelper;
 use BackedEnum;
 use Filament\Actions\ViewAction;
 use Filament\Infolists\Components\TextEntry;
@@ -141,6 +142,42 @@ class StockResource extends DistributorResourceBase
                         default => 'success',
                     })
                     ->sortable(),
+
+                Tables\Columns\TextColumn::make('nearest_expiry')
+                    ->label('Nearest Expiry')
+                    ->state(function (Product $record): ?string {
+                        $nearest = $record->stockBatches()
+                            ->where('remaining_quantity', '>', 0)
+                            ->whereNotNull('expiry_date')
+                            ->orderBy('expiry_date')
+                            ->value('expiry_date');
+
+                        return $nearest ? \Carbon\Carbon::parse($nearest)->format('M d, Y') : null;
+                    })
+                    ->placeholder('—')
+                    ->badge()
+                    ->color(function (Product $record): string {
+                        $nearest = $record->stockBatches()
+                            ->where('remaining_quantity', '>', 0)
+                            ->whereNotNull('expiry_date')
+                            ->orderBy('expiry_date')
+                            ->value('expiry_date');
+
+                        return $nearest
+                            ? ExpiryTrackerHelper::classify(\Carbon\Carbon::parse($nearest))['color']
+                            : 'gray';
+                    })
+                    ->description(function (Product $record): ?string {
+                        $nearest = $record->stockBatches()
+                            ->where('remaining_quantity', '>', 0)
+                            ->whereNotNull('expiry_date')
+                            ->orderBy('expiry_date')
+                            ->value('expiry_date');
+
+                        return $nearest
+                            ? ExpiryTrackerHelper::classify(\Carbon\Carbon::parse($nearest))['short_label']
+                            : null;
+                    }),
 
                 Tables\Columns\TextColumn::make('wholesale_price')
                     ->label('Wholesale Price')

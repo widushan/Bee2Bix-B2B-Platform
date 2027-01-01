@@ -8,6 +8,7 @@ import {
     Boxes,
     ChevronDown,
     ChevronUp,
+    Clock,
     Edit3,
     GitMerge,
     History,
@@ -41,24 +42,33 @@ interface ShopStockTabProps {
     loading: boolean;
     summary: ShopStockSummary | null;
     products: ShopStockProduct[];
+    initialFilter?: StockFilter;
     onRefresh: () => Promise<void>;
     onReorderFromDistributor: (distributorId: number, searchTerm: string) => void;
     showToast: (type: 'success' | 'error', text: string) => void;
 }
 
-type StockFilter = 'all' | 'low' | 'multi' | 'no_barcode';
+export type StockFilter = 'all' | 'expiring' | 'low' | 'multi' | 'no_barcode';
 
 export function ShopStockTab({
     loading,
     summary,
     products,
+    initialFilter = 'all',
     onRefresh,
     onReorderFromDistributor,
     showToast,
 }: ShopStockTabProps) {
     const [search, setSearch] = useState('');
-    const [filter, setFilter] = useState<StockFilter>('all');
+    const [filter, setFilter] = useState<StockFilter>(initialFilter);
     const [expandedId, setExpandedId] = useState<number | null>(null);
+    const [editingBatchId, setEditingBatchId] = useState<number | null>(null);
+    const [editingBatchExpiry, setEditingBatchExpiry] = useState('');
+    const [savingBatchExpiry, setSavingBatchExpiry] = useState(false);
+
+    useEffect(() => {
+        setFilter(initialFilter);
+    }, [initialFilter]);
 
     // Movement modal state
     const [moveProduct, setMoveProduct] = useState<ShopStockProduct | null>(null);
@@ -105,6 +115,7 @@ export function ShopStockTab({
         const q = search.trim().toLowerCase();
         const cleanedQ = cleanBarcodeWithSettings(search, deviceSettings);
         return products.filter((p) => {
+            if (filter === 'expiring' && !p.is_expiring_soon) return false;
             if (filter === 'low' && !p.is_low_stock) return false;
             if (filter === 'multi' && p.linked_distributors.length < 2) return false;
             if (filter === 'no_barcode' && p.barcode) return false;
@@ -509,6 +520,7 @@ export function ShopStockTab({
                     {(
                         [
                             ['all', 'All Items'],
+                            ['expiring', `Expiring Soon (${summary?.expiring_soon_count ?? 0})`],
                             ['low', 'Low Stock'],
                             ['multi', 'Multi-Distributor'],
                             ['no_barcode', 'No Barcode'],
@@ -604,6 +616,28 @@ export function ShopStockTab({
                                                     ) : (
                                                         <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                                                             No Barcode
+                                                        </span>
+                                                    )}
+                                                    {product.nearest_expiry_date && (
+                                                        <span
+                                                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                                                product.nearest_expiry_bucket === 'expired' ||
+                                                                product.nearest_expiry_bucket === '1_week'
+                                                                    ? 'border border-rose-200 bg-rose-50 text-rose-700'
+                                                                    : product.nearest_expiry_bucket === '2_weeks'
+                                                                      ? 'border border-orange-200 bg-orange-50 text-orange-800'
+                                                                      : product.nearest_expiry_bucket === '1_month'
+                                                                        ? 'border border-amber-200 bg-amber-50 text-amber-800'
+                                                                        : product.nearest_expiry_bucket === '2_months'
+                                                                          ? 'border border-sky-200 bg-sky-50 text-sky-800'
+                                                                          : 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                                                            }`}
+                                                        >
+                                                            <Clock className="h-3 w-3" />
+                                                            Exp: {product.nearest_expiry_date}
+                                                            {product.is_expiring_soon && product.nearest_expiry_label
+                                                                ? ` (${product.nearest_expiry_label})`
+                                                                : ''}
                                                         </span>
                                                     )}
                                                 </div>
@@ -824,7 +858,8 @@ export function ShopStockTab({
                                                     <thead className="bg-[#F4F7F9] text-[10px] font-bold uppercase text-navy/65">
                                                         <tr>
                                                             <th className="px-3 py-2">Distributor / Order</th>
-                                                            <th className="px-3 py-2">Date</th>
+                                                            <th className="px-3 py-2">Received</th>
+                                                            <th className="px-3 py-2">Expiry Date</th>
                                                             <th className="px-3 py-2 text-right">Buy Cost</th>
                                                             <th className="px-3 py-2 text-right">Left / Rcvd</th>
                                                         </tr>
@@ -842,6 +877,78 @@ export function ShopStockTab({
                                                                 </td>
                                                                 <td className="px-3 py-2 text-navy/70">
                                                                     {b.received_date}
+                                                                </td>
+                                                                <td className="px-3 py-2">
+                                                                    {editingBatchId === b.id ? (
+                                                                        <div className="flex items-center gap-1">
+                                                                            <input
+                                                                                type="date"
+                                                                                value={editingBatchExpiry}
+                                                                                onChange={(e) => setEditingBatchExpiry(e.target.value)}
+                                                                                className="rounded border border-navy/20 px-1.5 py-0.5 text-[11px] text-navy"
+                                                                            />
+                                                                            <button
+                                                                                type="button"
+                                                                                disabled={savingBatchExpiry}
+                                                                                onClick={async () => {
+                                                                                    setSavingBatchExpiry(true);
+                                                                                    try {
+                                                                                        await axios.patch(`/shop/api/stock/batches/${b.id}/expiry`, {
+                                                                                            expiry_date: editingBatchExpiry || null,
+                                                                                        });
+                                                                                        showToast('success', 'Batch expiry date updated.');
+                                                                                        setEditingBatchId(null);
+                                                                                        await onRefresh();
+                                                                                    } catch {
+                                                                                        showToast('error', 'Failed to update batch expiry date.');
+                                                                                    } finally {
+                                                                                        setSavingBatchExpiry(false);
+                                                                                    }
+                                                                                }}
+                                                                                className="rounded bg-navy px-2 py-0.5 text-[10px] font-bold text-honey"
+                                                                            >
+                                                                                Save
+                                                                            </button>
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => setEditingBatchId(null)}
+                                                                                className="text-[10px] text-navy/60 hover:text-navy"
+                                                                            >
+                                                                                Cancel
+                                                                            </button>
+                                                                        </div>
+                                                                    ) : (
+                                                                        <div className="flex flex-col items-start gap-0.5">
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => {
+                                                                                    setEditingBatchId(b.id);
+                                                                                    setEditingBatchExpiry(b.expiry_date_iso || '');
+                                                                                }}
+                                                                                className="font-semibold text-navy hover:text-honey-dark underline decoration-dotted"
+                                                                                title="Click to edit batch expiry date"
+                                                                            >
+                                                                                {b.expiry_date || 'Set Expiry'}
+                                                                            </button>
+                                                                            {b.remaining_quantity > 0 && b.expiry_label && b.expiry_bucket !== 'none' && (
+                                                                                <span
+                                                                                    className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
+                                                                                        b.expiry_bucket === 'expired' || b.expiry_bucket === '1_week'
+                                                                                            ? 'bg-rose-50 text-rose-700'
+                                                                                            : b.expiry_bucket === '2_weeks'
+                                                                                              ? 'bg-orange-50 text-orange-800'
+                                                                                              : b.expiry_bucket === '1_month'
+                                                                                                ? 'bg-amber-50 text-amber-800'
+                                                                                                : b.expiry_bucket === '2_months'
+                                                                                                  ? 'bg-sky-50 text-sky-800'
+                                                                                                  : 'bg-emerald-50 text-emerald-700'
+                                                                                    }`}
+                                                                                >
+                                                                                    {b.expiry_label}
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                    )}
                                                                 </td>
                                                                 <td className="px-3 py-2 text-right font-semibold text-navy">
                                                                     {formatLkr(b.unit_cost)}

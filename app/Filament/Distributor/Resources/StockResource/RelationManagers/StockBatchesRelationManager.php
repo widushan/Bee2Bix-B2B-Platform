@@ -6,7 +6,10 @@ use App\Filament\Distributor\Resources\GrnResource;
 use App\Models\StockBatch;
 use App\Support\Bee2BixConstants;
 use App\Support\DistributorContext;
+use App\Support\ExpiryTrackerHelper;
 use Filament\Actions\Action;
+use Filament\Forms\Components\DatePicker;
+use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -44,6 +47,13 @@ class StockBatchesRelationManager extends RelationManager
                     ->label('Expiry Date')
                     ->date('M d, Y')
                     ->placeholder('—')
+                    ->badge()
+                    ->color(fn (StockBatch $record): string => (float) $record->remaining_quantity <= 0
+                        ? 'gray'
+                        : ExpiryTrackerHelper::classify($record->expiry_date)['color'])
+                    ->description(fn (StockBatch $record): ?string => ((float) $record->remaining_quantity > 0 && $record->expiry_date)
+                        ? ExpiryTrackerHelper::classify($record->expiry_date)['label']
+                        : null)
                     ->sortable(),
 
                 Tables\Columns\TextColumn::make('unit_cost')
@@ -106,6 +116,32 @@ class StockBatchesRelationManager extends RelationManager
                     ->weight('bold'),
             ])
             ->recordActions([
+                Action::make('editExpiry')
+                    ->label('Expiry Date')
+                    ->icon('heroicon-o-calendar-days')
+                    ->color('warning')
+                    ->visible(fn (): bool => DistributorContext::isDistributorOwner())
+                    ->fillForm(fn (StockBatch $record): array => [
+                        'expiry_date' => $record->expiry_date?->toDateString(),
+                    ])
+                    ->schema([
+                        DatePicker::make('expiry_date')
+                            ->label('Batch Expiry Date')
+                            ->native(false)
+                            ->displayFormat('M d, Y'),
+                    ])
+                    ->action(function (StockBatch $record, array $data): void {
+                        $date = $data['expiry_date'] ?: null;
+                        $record->update(['expiry_date' => $date]);
+                        if ($record->grn_item_id) {
+                            $record->grnItem()->update(['expiry_date' => $date]);
+                        }
+                        Notification::make()
+                            ->title('Batch Expiry Date Updated')
+                            ->success()
+                            ->send();
+                    }),
+
                 Action::make('viewGrn')
                     ->label('View GRN')
                     ->icon('heroicon-o-document-text')

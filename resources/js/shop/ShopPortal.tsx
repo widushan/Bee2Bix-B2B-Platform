@@ -66,6 +66,7 @@ import {
     PosSalesSummary,
     ShopAccountsData,
     ShopAuthUser,
+    ShopExpiryAlertSummary,
     ShopOrder,
     ShopPaymentRecord,
     ShopReturnRecord,
@@ -74,7 +75,7 @@ import {
     formatLkr,
     formatQty,
 } from './types';
-import { ShopStockTab } from './ShopStockTab';
+import { ShopStockTab, StockFilter } from './ShopStockTab';
 import { ShopPosTab } from './ShopPosTab';
 import { ShopSalesTab } from './ShopSalesTab';
 import { ShopAccountsTab } from './ShopAccountsTab';
@@ -190,6 +191,8 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
     const [topSellingProducts, setTopSellingProducts] = useState<DashboardTopProduct[]>([]);
     const [recentPosSales, setRecentPosSales] = useState<DashboardRecentPosSale[]>([]);
     const [stockWatchlist, setStockWatchlist] = useState<DashboardStockWatchItem[]>([]);
+    const [expiryAlerts, setExpiryAlerts] = useState<ShopExpiryAlertSummary | null>(null);
+    const [stockInitialFilter, setStockInitialFilter] = useState<StockFilter>('all');
 
     // Toast feedback
     const [toast, setToast] = useState<{
@@ -368,6 +371,7 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                 setTopSellingProducts(data.top_selling_products || []);
                 setRecentPosSales(data.recent_pos_sales || []);
                 setStockWatchlist(data.stock_watchlist || []);
+                setExpiryAlerts(data.expiry_alerts || null);
 
                 const approved = (data.distributors || []).filter(
                     (d: ConnectedDistributor) => d.shop_status === 'approved'
@@ -1796,8 +1800,16 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                 topSellingProducts={topSellingProducts}
                                 recentPosSales={recentPosSales}
                                 stockWatchlist={stockWatchlist}
+                                expiryAlerts={expiryAlerts}
                                 confirmingOrderId={confirmingOrderId}
-                                onNavigate={(tab) => setActiveTab(tab)}
+                                onNavigate={(tab) => {
+                                    if (tab === 'stock') setStockInitialFilter('all');
+                                    setActiveTab(tab);
+                                }}
+                                onInspectExpiringStock={() => {
+                                    setStockInitialFilter('expiring');
+                                    setActiveTab('stock');
+                                }}
                                 onConfirmReceived={handleConfirmReceived}
                                 onReorderOrder={handleReorder}
                                 onReorderStockItem={(distributorId, searchTerm) => {
@@ -2442,6 +2454,7 @@ export function ShopPortal({ user, csrfToken }: ShopPortalProps) {
                                 loading={stockLoading}
                                 summary={stockSummary}
                                 products={stockProducts}
+                                initialFilter={stockInitialFilter}
                                 onRefresh={async () => {
                                     await loadStock();
                                     await loadOverview();

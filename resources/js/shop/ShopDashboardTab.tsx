@@ -4,6 +4,7 @@ import {
     Boxes,
     Building2,
     CheckCircle2,
+    Clock,
     CreditCard,
     Loader2,
     Package,
@@ -21,6 +22,7 @@ import {
     DashboardStockWatchItem,
     DashboardTopProduct,
     OverviewSummary,
+    ShopExpiryAlertSummary,
     ShopOrder,
     formatLkr,
     formatQty,
@@ -36,6 +38,7 @@ interface ShopDashboardTabProps {
     topSellingProducts: DashboardTopProduct[];
     recentPosSales: DashboardRecentPosSale[];
     stockWatchlist: DashboardStockWatchItem[];
+    expiryAlerts: ShopExpiryAlertSummary | null;
     confirmingOrderId: number | null;
     onNavigate: (
         tab:
@@ -47,6 +50,7 @@ interface ShopDashboardTabProps {
             | 'orders'
             | 'payments'
     ) => void;
+    onInspectExpiringStock?: () => void;
     onConfirmReceived: (orderId: number) => void;
     onReorderOrder: (order: ShopOrder) => void;
     onReorderStockItem: (distributorId: number, searchTerm: string) => void;
@@ -62,8 +66,10 @@ export function ShopDashboardTab({
     topSellingProducts,
     recentPosSales,
     stockWatchlist,
+    expiryAlerts,
     confirmingOrderId,
     onNavigate,
+    onInspectExpiringStock,
     onConfirmReceived,
     onReorderOrder,
     onReorderStockItem,
@@ -174,6 +180,110 @@ export function ShopDashboardTab({
                                     </div>
                                 ))}
                             </div>
+                        </div>
+                    )}
+
+                    {/* Shelf Stock Expiry Alert Banner (Shown when in-stock batches expire within 2 months) */}
+                    {expiryAlerts && expiryAlerts.total_alert_count > 0 && (
+                        <div
+                            className={`rounded-2xl border-2 p-5 text-white shadow-md ${
+                                expiryAlerts.critical_count > 0
+                                    ? 'border-rose-500 bg-gradient-to-br from-navy to-[#3b1322]'
+                                    : 'border-honey bg-gradient-to-br from-navy to-navy-light'
+                            }`}
+                        >
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span
+                                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-heading text-[11px] font-extrabold uppercase tracking-wider ${
+                                                expiryAlerts.critical_count > 0
+                                                    ? 'bg-rose-500 text-white'
+                                                    : 'bg-honey text-navy-dark'
+                                            }`}
+                                        >
+                                            <Clock className="h-3.5 w-3.5" />
+                                            <span>Shelf Expiry Alert</span>
+                                        </span>
+                                        <span className="text-xs text-light-grey/85">
+                                            {expiryAlerts.total_alert_count} in-stock batch(es) expiring within 2 months • At-Risk Value:{' '}
+                                            <strong className="text-honey">
+                                                {formatLkr(expiryAlerts.at_risk_value)}
+                                            </strong>
+                                        </span>
+                                    </div>
+                                    <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                                        {expiryAlerts.expired_count > 0 && (
+                                            <span className="rounded-lg border border-rose-400 bg-rose-500/25 px-2.5 py-1 text-rose-100">
+                                                Expired: {expiryAlerts.expired_count}
+                                            </span>
+                                        )}
+                                        {expiryAlerts.within_1_week > 0 && (
+                                            <span className="rounded-lg border border-rose-300 bg-rose-500/20 px-2.5 py-1 text-rose-100">
+                                                ≤ 1 Week: {expiryAlerts.within_1_week}
+                                            </span>
+                                        )}
+                                        {expiryAlerts.within_2_weeks > 0 && (
+                                            <span className="rounded-lg border border-orange-300 bg-orange-500/25 px-2.5 py-1 text-orange-100">
+                                                ≤ 2 Weeks: {expiryAlerts.within_2_weeks}
+                                            </span>
+                                        )}
+                                        {expiryAlerts.within_1_month > 0 && (
+                                            <span className="rounded-lg border border-honey bg-honey/20 px-2.5 py-1 text-amber-100">
+                                                ≤ 1 Month: {expiryAlerts.within_1_month}
+                                            </span>
+                                        )}
+                                        {expiryAlerts.within_2_months > 0 && (
+                                            <span className="rounded-lg border border-sky-300 bg-sky-500/20 px-2.5 py-1 text-sky-100">
+                                                ≤ 2 Months: {expiryAlerts.within_2_months}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        onInspectExpiringStock
+                                            ? onInspectExpiringStock()
+                                            : onNavigate('stock')
+                                    }
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-honey px-4 py-2 font-heading text-xs font-extrabold text-navy-dark hover:bg-honey-light"
+                                >
+                                    <span>Inspect Expiring Stock</span>
+                                    <ArrowRight className="h-3.5 w-3.5" />
+                                </button>
+                            </div>
+
+                            {expiryAlerts.urgent_batches.length > 0 && (
+                                <div className="mt-3.5 grid grid-cols-1 gap-2 border-t border-white/15 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+                                    {expiryAlerts.urgent_batches.slice(0, 4).map((b) => (
+                                        <div
+                                            key={b.id}
+                                            className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs"
+                                        >
+                                            <div className="truncate font-bold text-white">
+                                                {b.product_name}
+                                            </div>
+                                            <div className="mt-0.5 text-[10.5px] text-light-grey/75">
+                                                {b.order_number} • Qty:{' '}
+                                                <strong>{formatQty(b.remaining_quantity)}</strong>
+                                            </div>
+                                            <div
+                                                className={`mt-1 text-[11px] font-bold ${
+                                                    b.bucket === 'expired' || b.bucket === '1_week'
+                                                        ? 'text-rose-300'
+                                                        : b.bucket === '2_weeks'
+                                                          ? 'text-orange-300'
+                                                          : 'text-honey'
+                                                }`}
+                                            >
+                                                Exp: {b.expiry_date} ({b.label})
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     )}
 

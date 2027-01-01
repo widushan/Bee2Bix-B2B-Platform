@@ -10,6 +10,7 @@ use App\Models\ShopProduct;
 use App\Models\ShopProductLink;
 use App\Models\ShopStockBatch;
 use App\Models\ShopStockMovement;
+use App\Models\StockBatch;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -72,6 +73,15 @@ class ShopInventoryService
                     $netUnitCost,
                 );
 
+                // Inherit earliest active (or most recent) Distributor StockBatch expiry date for this product
+                $inheritedExpiry = StockBatch::query()
+                    ->where('distributor_id', $order->distributor_id)
+                    ->where('product_id', $item->product_id)
+                    ->whereNotNull('expiry_date')
+                    ->orderByRaw('CASE WHEN remaining_quantity > 0 THEN 0 ELSE 1 END ASC')
+                    ->orderBy('expiry_date')
+                    ->value('expiry_date');
+
                 ShopStockBatch::create([
                     'user_id' => $shopOwnerUserId,
                     'shop_product_id' => $shopProduct->id,
@@ -84,6 +94,7 @@ class ShopInventoryService
                     'remaining_quantity' => $qty,
                     'unit_cost' => $netUnitCost,
                     'received_date' => $receivedDate,
+                    'expiry_date' => $inheritedExpiry,
                 ]);
 
                 ShopStockMovement::create([

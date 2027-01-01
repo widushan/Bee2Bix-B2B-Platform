@@ -21,6 +21,7 @@ use App\Models\User;
 use App\Services\InventoryService;
 use App\Services\ShopInventoryService;
 use App\Support\Bee2BixConstants;
+use App\Support\ExpiryTrackerHelper;
 use App\Support\QrCodeSvg;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -368,6 +369,7 @@ class ShopPortalController extends Controller
             'top_selling_products' => $topSellingProducts,
             'recent_pos_sales' => $recentPosSales,
             'stock_watchlist' => $stockWatchlist,
+            'expiry_alerts' => ExpiryTrackerHelper::summarizeShopBatches($user->id),
         ]);
     }
 
@@ -1324,6 +1326,14 @@ class ShopPortalController extends Controller
                 ->values()
                 ->all();
 
+            $activeExpiringBatch = $sp->batches
+                ->filter(fn (ShopStockBatch $b) => (float) $b->remaining_quantity > 0 && $b->expiry_date !== null)
+                ->sortBy('expiry_date')
+                ->first();
+            $nearestExpiryInfo = $activeExpiringBatch
+                ? ExpiryTrackerHelper::classify($activeExpiringBatch->expiry_date)
+                : null;
+
             return [
                 'id' => $sp->id,
                 'name' => $sp->name,
@@ -1352,19 +1362,31 @@ class ShopPortalController extends Controller
                 'profit_per_unit' => $retailPrice > 0 ? round($netRetailPrice - $lastCost, 2) : null,
                 'low_stock_alert' => $lowAlert,
                 'is_low_stock' => $stockQty <= $lowAlert,
+                'nearest_expiry_date' => $activeExpiringBatch?->expiry_date?->format('M d, Y'),
+                'nearest_expiry_bucket' => $nearestExpiryInfo['bucket'] ?? null,
+                'nearest_expiry_label' => $nearestExpiryInfo['label'] ?? null,
+                'is_expiring_soon' => $nearestExpiryInfo !== null && ExpiryTrackerHelper::isAlertBucket($nearestExpiryInfo['bucket']),
                 'stock_value_cost' => round($stockValueCost, 2),
                 'notes' => $sp->notes,
                 'linked_distributors' => $linkedDistributors,
-                'batches' => $sp->batches->map(fn (ShopStockBatch $b) => [
-                    'id' => $b->id,
-                    'order_number' => $b->order_number ?: 'MANUAL',
-                    'distributor_name' => $b->distributor_name ?: 'Manual Entry',
-                    'received_quantity' => (float) $b->received_quantity,
-                    'remaining_quantity' => (float) $b->remaining_quantity,
-                    'unit_cost' => (float) $b->unit_cost,
-                    'received_date' => $b->received_date?->format('M d, Y'),
-                    'expiry_date' => $b->expiry_date?->format('M d, Y'),
-                ])->values()->all(),
+                'batches' => $sp->batches->map(function (ShopStockBatch $b): array {
+                    $expInfo = ExpiryTrackerHelper::classify($b->expiry_date);
+
+                    return [
+                        'id' => $b->id,
+                        'order_number' => $b->order_number ?: 'MANUAL',
+                        'distributor_name' => $b->distributor_name ?: 'Manual Entry',
+                        'received_quantity' => (float) $b->received_quantity,
+                        'remaining_quantity' => (float) $b->remaining_quantity,
+                        'unit_cost' => (float) $b->unit_cost,
+                        'received_date' => $b->received_date?->format('M d, Y'),
+                        'expiry_date' => $b->expiry_date?->format('M d, Y'),
+                        'expiry_date_iso' => $b->expiry_date?->toDateString(),
+                        'expiry_bucket' => $expInfo['bucket'],
+                        'expiry_label' => $expInfo['label'],
+                        'days_until_expiry' => $expInfo['days_left'],
+                    ];
+                })->values()->all(),
                 'recent_movements' => $sp->movements->map(fn (ShopStockMovement $m) => [
                     'id' => $m->id,
                     'type' => $m->type,
@@ -1384,11 +1406,33 @@ class ShopPortalController extends Controller
                 'total_units' => round((float) $formatted->sum('stock_quantity'), 2),
                 'stock_value_cost' => round((float) $formatted->sum('stock_value_cost'), 2),
                 'low_stock_count' => $formatted->where('is_low_stock', true)->count(),
+                'expiring_soon_count' => $formatted->where('is_expiring_soon', true)->count(),
                 'multi_distributor_count' => $formatted->filter(
                     fn (array $p) => count($p['linked_distributors']) > 1
                 )->count(),
             ],
             'products' => $formatted->all(),
+        ]);
+    }
+
+    public function updateStockBatchExpiry(Request $request, ShopStockBatch $batch): JsonResponse
+    {
+        $user = $this->ensureShopOwner($request);
+        abort_unless($batch->user_id === $user->id, 403);
+
+        $validated = $request->validate([
+            'expiry_date' => ['nullable', 'date'],
+        ]);
+
+        $batch->update([
+            'expiry_date' => filled($validated['expiry_date'] ?? null) ? $validated['expiry_date'] : null,
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Batch expiry date updated.',
+            'expiry_date' => $batch->expiry_date?->format('M d, Y'),
+            'expiry_date_iso' => $batch->expiry_date?->toDateString(),
         ]);
     }
 

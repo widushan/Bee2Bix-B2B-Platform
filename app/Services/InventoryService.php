@@ -455,9 +455,12 @@ class InventoryService
     {
         $remainingToDeduct = $quantity;
 
+        // FEFO (First Expired, First Out) with FIFO tie-breaker so earliest-expiring stock dispatches first
         $batches = StockBatch::where('distributor_id', $distributorId)
             ->where('product_id', $productId)
             ->where('remaining_quantity', '>', 0)
+            ->orderByRaw('CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderBy('expiry_date')
             ->orderBy('received_date')
             ->orderBy('id')
             ->lockForUpdate()

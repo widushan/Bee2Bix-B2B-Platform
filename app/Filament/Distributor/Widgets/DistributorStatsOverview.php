@@ -2,6 +2,7 @@
 
 namespace App\Filament\Distributor\Widgets;
 
+use App\Filament\Distributor\Pages\ExpiryTracker;
 use App\Filament\Distributor\Pages\Reports;
 use App\Filament\Distributor\Resources\OrderResource;
 use App\Filament\Distributor\Resources\ShopPaymentResource;
@@ -15,6 +16,7 @@ use App\Models\Shop;
 use App\Models\ShopPayment;
 use App\Models\StockBatch;
 use App\Support\DistributorContext;
+use App\Support\ExpiryTrackerHelper;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
 use Illuminate\Support\Facades\DB;
@@ -46,6 +48,10 @@ class DistributorStatsOverview extends StatsOverviewWidget
                 ->whereColumn('stock_quantity', '<=', 'reorder_level')
                 ->count();
 
+            $expirySummary = ExpiryTrackerHelper::summarizeDistributorBatches((int) DistributorContext::id());
+            $expiringSoon = (int) ($expirySummary['total_alert_count'] ?? 0);
+            $criticalExpiring = (int) ($expirySummary['critical_count'] ?? 0);
+
             return [
                 Stat::make('Out for Delivery', (string) $outForDelivery)
                     ->description('Assigned orders awaiting OTP')
@@ -64,6 +70,14 @@ class DistributorStatsOverview extends StatsOverviewWidget
                     ->descriptionIcon('heroicon-m-banknotes')
                     ->color($pendingPayments > 0 ? 'warning' : 'info')
                     ->url(ShopPaymentResource::getUrl('index')),
+
+                Stat::make('Expiring Batches (≤ 2m)', (string) $expiringSoon)
+                    ->description($criticalExpiring > 0
+                        ? "{$criticalExpiring} critical (≤ 1w / expired)"
+                        : 'Check warehouse expiry tracker')
+                    ->descriptionIcon('heroicon-m-clock')
+                    ->color($criticalExpiring > 0 ? 'danger' : ($expiringSoon > 0 ? 'warning' : 'success'))
+                    ->url(ExpiryTracker::getUrl()),
 
                 Stat::make('Low Stock Items', (string) $lowStock)
                     ->description('Check warehouse stock levels')

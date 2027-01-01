@@ -224,6 +224,36 @@ export interface ShopStockLinkedDistributor {
     can_order: boolean;
 }
 
+export interface ShopExpiryUrgentBatch {
+    id: number;
+    shop_product_id: number;
+    product_name: string;
+    product_code: string | null;
+    barcode: string | null;
+    order_number: string;
+    distributor_name: string;
+    remaining_quantity: number;
+    expiry_date: string | null;
+    expiry_date_iso: string | null;
+    days_left: number | null;
+    bucket: string;
+    label: string;
+    short_label: string;
+    at_risk_value: number;
+}
+
+export interface ShopExpiryAlertSummary {
+    expired_count: number;
+    within_1_week: number;
+    within_2_weeks: number;
+    within_1_month: number;
+    within_2_months: number;
+    total_alert_count: number;
+    critical_count: number;
+    at_risk_value: number;
+    urgent_batches: ShopExpiryUrgentBatch[];
+}
+
 export interface ShopStockBatchRecord {
     id: number;
     order_number: string;
@@ -233,6 +263,10 @@ export interface ShopStockBatchRecord {
     unit_cost: number;
     received_date: string | null;
     expiry_date: string | null;
+    expiry_date_iso?: string | null;
+    expiry_bucket?: string | null;
+    expiry_label?: string | null;
+    days_until_expiry?: number | null;
 }
 
 export interface ShopStockMovementRecord {
@@ -273,6 +307,10 @@ export interface ShopStockProduct {
     profit_per_unit: number | null;
     low_stock_alert: number;
     is_low_stock: boolean;
+    nearest_expiry_date?: string | null;
+    nearest_expiry_bucket?: string | null;
+    nearest_expiry_label?: string | null;
+    is_expiring_soon?: boolean;
     stock_value_cost: number;
     notes: string | null;
     linked_distributors: ShopStockLinkedDistributor[];
@@ -285,6 +323,7 @@ export interface ShopStockSummary {
     total_units: number;
     stock_value_cost: number;
     low_stock_count: number;
+    expiring_soon_count?: number;
     multi_distributor_count: number;
 }
 

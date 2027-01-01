@@ -43,6 +43,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/returns', [ShopPortalController::class, 'submitReturn'])->name('shop.api.returns.store');
         Route::get('/stock', [ShopPortalController::class, 'stock'])->name('shop.api.stock.index');
         Route::patch('/stock/{shopProduct}', [ShopPortalController::class, 'updateStockProduct'])->name('shop.api.stock.update');
+        Route::patch('/stock/batches/{batch}/expiry', [ShopPortalController::class, 'updateStockBatchExpiry'])->name('shop.api.stock.batch-expiry');
         Route::post('/stock/{shopProduct}/movement', [ShopPortalController::class, 'recordStockMovement'])->name('shop.api.stock.movement');
         Route::post('/stock/merge', [ShopPortalController::class, 'mergeStockProducts'])->name('shop.api.stock.merge');
         Route::get('/pos/products', [ShopPosController::class, 'products'])->name('shop.api.pos.products');

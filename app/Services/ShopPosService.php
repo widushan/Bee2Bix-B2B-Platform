@@ -292,8 +292,11 @@ class ShopPosService
         $remaining = $qtyNeeded;
         $totalCost = 0.0;
 
+        // FEFO (First Expired, First Out) with FIFO tie-breaker
         $batches = $shopProduct->batches()
             ->where('remaining_quantity', '>', 0)
+            ->orderByRaw('CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderBy('expiry_date')
             ->orderBy('received_date')
             ->orderBy('id')
             ->lockForUpdate()
