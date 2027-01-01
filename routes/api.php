@@ -74,6 +74,7 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
 
             Route::get('/stock', [ShopPortalController::class, 'stock'])->name('stock.index');
             Route::patch('/stock/{shopProduct}', [ShopPortalController::class, 'updateStockProduct'])->name('stock.update');
+            Route::patch('/stock/batches/{batch}/expiry', [ShopPortalController::class, 'updateStockBatchExpiry'])->name('stock.batch-expiry');
             Route::post('/stock/{shopProduct}/movement', [ShopPortalController::class, 'recordStockMovement'])->name('stock.movement');
             Route::post('/stock/merge', [ShopPortalController::class, 'mergeStockProducts'])->name('stock.merge');
 
@@ -99,6 +100,7 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
             Route::get('/dashboard', [DistributorMobileApiController::class, 'dashboard'])->name('dashboard');
             Route::get('/orders-pulse', [DistributorMobileApiController::class, 'pendingOrdersPulse'])->name('orders-pulse');
             Route::get('/stock', [DistributorMobileApiController::class, 'stock'])->name('stock');
+            Route::get('/expiry-tracker', [DistributorMobileApiController::class, 'expiryTracker'])->name('expiry-tracker');
 
             Route::get('/orders', [DistributorMobileApiController::class, 'orders'])->name('orders.index');
             Route::get('/orders/{order}', [DistributorMobileApiController::class, 'showOrder'])->name('orders.show');
